@@ -1,4 +1,8 @@
 # imgbb.py
+#
+# Upload zu ImgBB, dazu was alle Bild-Hoster gemeinsam nutzen (auch imgdb.py):
+# die Basisklasse UploadError, UploadResult, die Bausteine der Fehlertexte und
+# der Upload-Thread UploadWorker.
 
 from __future__ import annotations
 
@@ -20,7 +24,14 @@ logger = logging.getLogger(__name__)
 # Eigene Fehlerklassen – damit Aufrufer gezielt fangen können
 # ---------------------------------------------------------------------------
 
-class ImgBBError(Exception):
+class UploadError(Exception):
+    """Basisklasse für alle Upload-Fehler, egal bei welchem Hoster.
+
+    Der Text ist für den Nutzer gedacht (mehrzeilig, siehe upload_details).
+    """
+
+
+class ImgBBError(UploadError):
     """Basisklasse für alle ImgBB-Fehler."""
 
 
@@ -47,15 +58,65 @@ class UploadResult:
 
 
 # ---------------------------------------------------------------------------
-# Client
+# Bausteine der Fehlertexte (für alle Hoster)
 # ---------------------------------------------------------------------------
 
-def _shorten(text: str, limit: int = 300) -> str:
+def shorten(text: str, limit: int = 300) -> str:
     """Kürzt lange Antworten für die Fehlermeldung."""
     text = text.strip()
     if len(text) <= limit:
         return text
     return text[:limit] + " …"
+
+
+def upload_details(
+    local_path: str,
+    sent_as: str,
+    sent_size: int,
+    endpoint: str,
+    timeout_s: float,
+    elapsed_s: float,
+) -> list[str]:
+    """Die Zeilen, die zu jeder Upload-Fehlermeldung gehören.
+
+    sent_as sagt, in welcher Form die Datei gesendet wurde ("Base64", "Datei"),
+    sent_size wie viele Bytes das waren.
+    """
+    file_mb = os.path.getsize(local_path) / 1_000_000
+    sent_mb = sent_size / 1_000_000
+    return [
+        f"Datei: {os.path.basename(local_path)} ({file_mb:.1f} MB, gesendet als "
+        f"{sent_as} {sent_mb:.1f} MB)",
+        f"Ziel: {endpoint}",
+        f"Zeitlimit: {timeout_s:g} s je Netzwerkschritt, Dauer bis zum Fehler: {elapsed_s:.1f} s",
+    ]
+
+
+def network_error_text(
+    exc: requests.exceptions.RequestException, timeout_s: float, details: list[str]
+) -> str:
+    """Mehrzeilige Meldung zu einem Fehler, bei dem keine Antwort ankam."""
+    # ConnectTimeout ist zugleich ein ConnectionError — deshalb zuerst prüfen.
+    if isinstance(exc, requests.exceptions.ConnectTimeout):
+        summary = f"Upload-Timeout: keine Verbindung zum Server innerhalb von {timeout_s:g} s."
+    elif isinstance(exc, requests.exceptions.ReadTimeout):
+        summary = f"Upload-Timeout: der Server hat nicht innerhalb von {timeout_s:g} s geantwortet."
+    elif isinstance(exc, requests.exceptions.Timeout):
+        summary = f"Upload-Timeout überschritten ({timeout_s:g} s)."
+    elif isinstance(exc, requests.exceptions.ConnectionError):
+        summary = "Verbindungsfehler beim Upload."
+    else:
+        summary = "Netzwerkfehler beim Upload."
+
+    lines = [summary]
+    lines += details
+    lines.append(f"Ursache: {type(exc).__name__}: {exc}")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Client
+# ---------------------------------------------------------------------------
 
 
 class ImgBBClient:
@@ -121,14 +182,16 @@ class ImgBBClient:
             )
         except requests.exceptions.RequestException as exc:
             elapsed_s = time.monotonic() - started
-            details = self._upload_details(local_path, len(encoded_string), elapsed_s)
-            raise ImgBBNetworkError(self._network_error_text(exc, details)) from exc
+            details = upload_details(local_path, "Base64", len(encoded_string),
+                                     self.upload_endpoint, self.timeout, elapsed_s)
+            raise ImgBBNetworkError(network_error_text(exc, self.timeout, details)) from exc
         elapsed_s = time.monotonic() - started
 
         if progress_callback:
             progress_callback(0.9)  # HTTP-Request abgeschlossen
 
-        details = self._upload_details(local_path, len(encoded_string), elapsed_s)
+        details = upload_details(local_path, "Base64", len(encoded_string),
+                                 self.upload_endpoint, self.timeout, elapsed_s)
 
         # HTTP-Fehler: die Fehlermeldung von ImgBB gehört in die erste Zeile,
         # die rohe Antwort nur weiter unten. Eine HTML-Fehlerseite in der
@@ -142,10 +205,10 @@ class ImgBBClient:
                 pass
             first_line = f"HTTP {response.status_code} {response.reason}"
             if message:
-                first_line += f": {_shorten(message)}"
+                first_line += f": {shorten(message)}"
             lines = [first_line]
             lines += details
-            lines.append(f"Antwort: {_shorten(response.text)}")
+            lines.append(f"Antwort: {shorten(response.text)}")
             raise ImgBBNetworkError("\n".join(lines))
 
         try:
@@ -153,57 +216,19 @@ class ImgBBClient:
         except ValueError as exc:
             lines = ["ImgBB hat mit HTTP 200 geantwortet, aber kein JSON geliefert."]
             lines += details
-            lines.append(f"Antwort: {_shorten(response.text)}")
+            lines.append(f"Antwort: {shorten(response.text)}")
             raise ImgBBApiError("\n".join(lines)) from exc
 
         if not result.get("success"):
             lines = ["ImgBB meldet einen Fehler (success = false)."]
             lines += details
-            lines.append(f"Antwort: {_shorten(str(result))}")
+            lines.append(f"Antwort: {shorten(str(result))}")
             raise ImgBBApiError("\n".join(lines))
 
         return UploadResult(
             display_url=result["data"]["display_url"],
             delete_url=result["data"].get("delete_url"),
         )
-
-    # ------------------------------------------------------------------
-    # Fehlertexte
-    # ------------------------------------------------------------------
-
-    def _upload_details(self, local_path: str, payload_size: int, elapsed_s: float) -> list[str]:
-        """Die Zeilen, die zu jeder Upload-Fehlermeldung gehören."""
-        file_mb = os.path.getsize(local_path) / 1_000_000
-        payload_mb = payload_size / 1_000_000
-        return [
-            f"Datei: {os.path.basename(local_path)} ({file_mb:.1f} MB, gesendet als "
-            f"Base64 {payload_mb:.1f} MB)",
-            f"Ziel: {self.upload_endpoint}",
-            f"Zeitlimit: {self.timeout:g} s je Netzwerkschritt, Dauer bis zum Fehler: {elapsed_s:.1f} s",
-        ]
-
-    def _network_error_text(self, exc: requests.exceptions.RequestException, details: list[str]) -> str:
-        """Mehrzeilige Meldung zu einem Fehler, bei dem keine Antwort ankam."""
-        # ConnectTimeout ist zugleich ein ConnectionError — deshalb zuerst prüfen.
-        if isinstance(exc, requests.exceptions.ConnectTimeout):
-            summary = (
-                f"Upload-Timeout: keine Verbindung zum Server innerhalb von {self.timeout:g} s."
-            )
-        elif isinstance(exc, requests.exceptions.ReadTimeout):
-            summary = (
-                f"Upload-Timeout: der Server hat nicht innerhalb von {self.timeout:g} s geantwortet."
-            )
-        elif isinstance(exc, requests.exceptions.Timeout):
-            summary = f"Upload-Timeout überschritten ({self.timeout:g} s)."
-        elif isinstance(exc, requests.exceptions.ConnectionError):
-            summary = "Verbindungsfehler beim Upload."
-        else:
-            summary = "Netzwerkfehler beim Upload."
-
-        lines = [summary]
-        lines += details
-        lines.append(f"Ursache: {type(exc).__name__}: {exc}")
-        return "\n".join(lines)
 
     # ------------------------------------------------------------------
     # Hilfsmethoden
@@ -226,12 +251,15 @@ class ImgBBClient:
 # Worker
 # ---------------------------------------------------------------------------
 
-class ImgBBUploadWorker(QThread):
-    """QThread, der einen ImgBB-Upload asynchron durchfuehrt.
+class UploadWorker(QThread):
+    """QThread, der einen Upload asynchron durchführt.
+
+    `client` ist ein ImgBBClient oder ImgDBClient — beide haben
+    upload_image(local_path, progress_callback) und werfen UploadError.
 
     Signals:
         progress(float):  Fortschritt 0.0 - 1.0.
-        finished(str):    Display-URL nach erfolgreichem Upload.
+        finished(str):    Bild-URL nach erfolgreichem Upload.
         error(str):       Fehlermeldung bei Misserfolg.
     """
 
@@ -239,7 +267,7 @@ class ImgBBUploadWorker(QThread):
     finished = Signal(str)
     error = Signal(str)
 
-    def __init__(self, client: ImgBBClient, local_path: str) -> None:
+    def __init__(self, client, local_path: str) -> None:
         super().__init__()
         self.client = client
         self.local_path = local_path
@@ -271,15 +299,14 @@ class ImgBBUploadWorker(QThread):
             self.progress.emit(1.0)
             self.finished.emit(result.display_url)
 
-        except ImgBBFileNotFoundError as exc:
-            logger.error("Datei nicht gefunden: %s", exc)
-            self.error.emit(str(exc))
-        except ImgBBNetworkError as exc:
-            logger.error("Netzwerkfehler beim Upload: %s", exc)
-            self.error.emit(str(exc))
-        except ImgBBApiError as exc:
-            logger.error("ImgBB API-Fehler: %s", exc)
+        except UploadError as exc:
+            # Datei fehlt, Netzwerk, HTTP oder API — der Text sagt, was.
+            logger.error("Upload fehlgeschlagen (%s): %s", type(exc).__name__, exc)
             self.error.emit(str(exc))
         except Exception as exc:
             logger.exception("Unerwarteter Fehler beim Upload: %s", exc)
             self.error.emit(f"Unerwarteter Fehler: {exc}")
+
+
+# Früherer Name, als es nur ImgBB gab — bleibt, damit vorhandener Code läuft.
+ImgBBUploadWorker = UploadWorker

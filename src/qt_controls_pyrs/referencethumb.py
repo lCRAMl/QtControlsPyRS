@@ -20,7 +20,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import QFileDialog, QLabel, QPushButton, QWidget
 
-from .imgbb import ImgBBClient, ImgBBUploadWorker
+from .imgbb import ImgBBClient, UploadWorker
 
 logger = logging.getLogger(__name__)
 
@@ -278,10 +278,12 @@ class ReferenceThumb(QWidget):
     Maus legt sich eine halbdurchsichtige Decke mit einem runden X darüber:
     das X entfernt das Bild, ein Klick daneben tauscht es aus.
 
-    Ein gewähltes Bild wird sofort zu ImgBB hochgeladen. `upload_endpoint`
-    und `upload_timeout_s` legen fest, wohin und wie lange je Netzwerkschritt
-    gewartet wird; ohne Angabe gelten die Voreinstellungen von ImgBBClient.
-    Schlägt der Upload fehl, meldet `upload_failed` eine mehrzeilige
+    Ein gewähltes Bild wird sofort hochgeladen. Wohin, bestimmt der Client aus
+    `setUploadClient()` — ein ImgBBClient oder ImgDBClient. Ohne Client lädt
+    die Miniatur zu ImgBB mit `imgbb_api_key`; `upload_endpoint` und
+    `upload_timeout_s` legen dann fest, wohin und wie lange je Netzwerkschritt
+    gewartet wird. Ein Bild, das schon hochgeladen ist, behält seine URL,
+    auch wenn danach ein anderer Client gesetzt wird. Schlägt der Upload fehl, meldet `upload_failed` eine mehrzeilige
     Beschreibung (Ursache, Datei, Ziel, Zeitlimit, Dauer).
 
     `image_selected` meldet den Pfad jedes geladenen Bildes. Damit kann das
@@ -332,8 +334,10 @@ class ReferenceThumb(QWidget):
         self._upload_endpoint = upload_endpoint
         self._upload_timeout_s = upload_timeout_s
         self.upload_url: str | None = None      # Ergebnis: Adresse des hochgeladenen Bildes
+        # Vom Programm gesetzter Client (setUploadClient); None = ImgBB mit Key
+        self._upload_client = None
 
-        self._worker: ImgBBUploadWorker | None = None
+        self._worker: UploadWorker | None = None
         self._uploading = False
         self._pixmap: QPixmap | None = None
         self._message = ""
@@ -391,7 +395,7 @@ class ReferenceThumb(QWidget):
         # dreht sich dann direkt nach dem Laden aus.
         self._sync_pointer()
         self.image_selected.emit(self.index, path)
-        self._upload_to_imgbb(path)
+        self._start_upload(path)
 
     def clear(self) -> None:
         """Setzt das Thumbnail zurück und bricht einen laufenden Upload ab."""
@@ -430,6 +434,18 @@ class ReferenceThumb(QWidget):
         """Legt fest, wo der Dateidialog aufgeht. Leer heißt: wie Qt es zuletzt hielt."""
         self._start_dir = str(path)
 
+    def upload_client(self):
+        """Der vom Programm gesetzte Client, oder None (dann ImgBB mit Key)."""
+        return self._upload_client
+
+    def setUploadClient(self, client) -> None:
+        """Legt fest, womit künftige Uploads laufen: ImgBBClient oder ImgDBClient.
+
+        None heißt: wie ohne Angabe, also ImgBB mit imgbb_api_key. Ein schon
+        hochgeladenes Bild behält seine URL.
+        """
+        self._upload_client = client
+
     def glow_color(self) -> QColor:
         return QColor(self._glow_color)
 
@@ -452,18 +468,21 @@ class ReferenceThumb(QWidget):
         # Wo der Zeiger jetzt steht, muss die Karte selbst nachsehen.
         self._sync_pointer()
 
-    def _upload_to_imgbb(self, path: str) -> None:
-        if not self.imgbb_api_key:
-            logger.debug("Kein ImgBB-API-Key gesetzt – Upload wird übersprungen.")
-            return
+    def _start_upload(self, path: str) -> None:
+        client = self._upload_client
+        if client is None:
+            # Ohne gesetzten Client wie früher: ImgBB, und nur mit Key.
+            if not self.imgbb_api_key:
+                logger.debug("Kein ImgBB-API-Key gesetzt – Upload wird übersprungen.")
+                return
+            client = ImgBBClient(
+                self.imgbb_api_key,
+                timeout=self._upload_timeout_s,
+                upload_endpoint=self._upload_endpoint,
+            )
 
         self._uploading = True
-        client = ImgBBClient(
-            self.imgbb_api_key,
-            timeout=self._upload_timeout_s,
-            upload_endpoint=self._upload_endpoint,
-        )
-        self._worker = ImgBBUploadWorker(client, path)
+        self._worker = UploadWorker(client, path)
         self._worker.progress.connect(lambda v: self.set_progress(v, self._COLOR_UPLOADING))
         self._worker.finished.connect(self._on_upload_finished)
         self._worker.error.connect(self._on_upload_failed)

@@ -380,7 +380,7 @@ def test_upload_nutzt_uebergebene_url_und_zeitlimit(qtbot, monkeypatch, bilddate
     qtbot.addWidget(thumb)
 
     with qtbot.waitSignal(thumb.upload_failed, timeout=3000) as signal:
-        thumb._upload_to_imgbb(bilddatei)
+        thumb._start_upload(bilddatei)
     thumb._worker.wait()
 
     assert erzeugt == {"api_key": "key", "timeout": 90, "upload_endpoint": "https://example.org/up"}
@@ -399,3 +399,57 @@ def test_abgebrochener_dialog_meldet_kein_bild(qtbot, monkeypatch):
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: ("", ""))
     with qtbot.assertNotEmitted(thumb.image_selected):
         thumb.load_image_dialog()
+
+
+class _FakeClient:
+    """Ein beliebiger Client: lädt nicht wirklich hoch, liefert eine feste URL."""
+
+    def __init__(self, url):
+        self.url = url
+        self.pfade = []
+
+    def upload_image(self, path, progress_callback=None):
+        from qt_controls_pyrs.imgbb import UploadResult
+
+        self.pfade.append(path)
+        return UploadResult(display_url=self.url)
+
+
+def test_gesetzter_client_laedt_hoch_auch_ohne_imgbb_key(qtbot, bilddatei):
+    thumb = make(qtbot)                          # ohne ImgBB-Key
+    client = _FakeClient("https://imgdb.io/i/abc.png")
+    thumb.setUploadClient(client)
+    assert thumb.upload_client() is client
+
+    with qtbot.waitSignal(thumb.uploaded, timeout=3000) as signal:
+        thumb.set_image(bilddatei)
+    thumb._worker.wait()
+
+    assert signal.args == [2, "https://imgdb.io/i/abc.png"]
+    assert client.pfade == [bilddatei]
+
+
+def test_hochgeladenes_bild_behaelt_url_beim_wechsel(qtbot, bilddatei):
+    thumb = make(qtbot)
+    thumb.setUploadClient(_FakeClient("https://erster/hoster.png"))
+    with qtbot.waitSignal(thumb.uploaded, timeout=3000):
+        thumb.set_image(bilddatei)
+    thumb._worker.wait()
+
+    thumb.setUploadClient(_FakeClient("https://zweiter/hoster.png"))
+    assert thumb.upload_url == "https://erster/hoster.png"
+
+
+def test_upload_fehler_eines_beliebigen_hosters_wird_gemeldet(qtbot, bilddatei):
+    from qt_controls_pyrs.imgdb import ImgDBNetworkError
+
+    class Scheitert:
+        def upload_image(self, path, progress_callback=None):
+            raise ImgDBNetworkError("HTTP 413 Payload Too Large: file too large")
+
+    thumb = make(qtbot)
+    thumb.setUploadClient(Scheitert())
+    with qtbot.waitSignal(thumb.upload_failed, timeout=3000) as signal:
+        thumb.set_image(bilddatei)
+    thumb._worker.wait()
+    assert signal.args == [2, "HTTP 413 Payload Too Large: file too large"]

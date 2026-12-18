@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Neuer Hoster imgdb.io: `ImgDBClient` (Modul `imgdb.py`) lädt ohne API-Key
+  hoch; statt des Keys legt `ttl_s` die Lebensdauer fest (nur die Werte aus
+  `ImgDBClient.TTL_CHOICES`, sonst `ValueError`). Fehlermeldungen mehrzeilig
+  wie bei ImgBB, dazu die Lebensdauer und bei HTTP 429 die Wartezeit.
+- `ReferenceThumb.setUploadClient(client)`: Das Programm bestimmt, womit
+  hochgeladen wird (ImgBBClient oder ImgDBClient). Ohne Client wie bisher
+  ImgBB mit `imgbb_api_key`. Schon hochgeladene Bilder behalten ihre URL.
+- Gemeinsam für alle Hoster (in `imgbb.py`): Basisklasse `UploadError`, die
+  Bausteine der Fehlertexte (`upload_details`, `network_error_text`,
+  `shorten`) und der Upload-Thread `UploadWorker`. `ImgBBUploadWorker` bleibt
+  als alter Name erhalten. Der Text der ImgBB-Fehlermeldungen ist unverändert.
+
 - Lizenz: GNU GPL v3 (`LICENSE`, in `pyproject.toml` als `GPL-3.0-only`;
   dafür braucht der Bau jetzt setuptools 77 oder neuer). Die README installiert
   von GitHub statt aus einem lokalen Ordner.

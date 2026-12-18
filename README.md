@@ -29,7 +29,7 @@ Bedienelemente für PyQt6, die sich nach außen wie ihre Qt-Vorbilder verhalten.
 | `ResultGrid` | — | Beschriftete Ergebniswerte in zwei Spalten im Halo-Rahmen; Zahlen in fester Laufweite untereinander |
 | `StaleBanner` | — | Band über einer Anzeige, die nicht mehr zu den aktuellen Eingaben gehört |
 | `StatusBar` | `QLabel` in einer Statuszeile | Klappt lange Meldungen kurz auf, ohne das Fenster zu verschieben; Warnungen und Fehler farbig, mit Knopf für Einzelheiten |
-| `ReferenceThumb` | — | Bild-Miniatur als Karte, deren Rahmen dem Mauszeiger nachleuchtet; lädt die Datei zu ImgBB hoch und zeigt den Fortschritt |
+| `ReferenceThumb` | — | Bild-Miniatur als Karte, deren Rahmen dem Mauszeiger nachleuchtet; lädt die Datei zu ImgBB oder imgdb.io hoch und zeigt den Fortschritt |
 | `PromptEditor` | `QTextEdit` | Hebt Abschnittsüberschriften im Text hervor |
 | `flash_taskbar()` | — | Lässt den Taskleisten-Eintrag blinken (Windows) |
 
@@ -58,7 +58,7 @@ qt_controls_pyrs/
     tabs/         HaloTabWidget
     formfields.py, halocommandbar.py, halodialog.py, halogroupbox.py, halolineedit.py, statusbar.py,
     referencethumb.py, halopromptbox.py, haloscrollbar.py, halospectrum.py,
-    audiosource.py, imgbb.py, prompt_editor.py, flashtaskbar.py
+    audiosource.py, imgbb.py, imgdb.py, prompt_editor.py, flashtaskbar.py
 ```
 
 `formfields.py` fasst zusammen, woraus ein Eingabeformular besteht:
@@ -1142,9 +1142,35 @@ Einstellbar: `THUMB_SIZE`, `WIDGET_HEIGHT`, `PROGRESS_HEIGHT`, `RADIUS`,
 `FADE_MS`, am X `CloseButton.SIZE`, `SPIN_MS`, `SPIN_TURNS` und `DANGER`.
 
 Der ImgBB-Zugriff liegt offen: `ImgBBClient` lädt eine Datei hoch (mit
-Fortschritts-Callback), `ImgBBUploadWorker` tut dasselbe in einem QThread, und
-die Fehlerklassen `ImgBBError`, `ImgBBNetworkError`, `ImgBBApiError`,
-`ImgBBFileNotFoundError` unterscheiden die Ursachen.
+Fortschritts-Callback), `UploadWorker` (früher `ImgBBUploadWorker`, der Name
+gilt weiter) tut dasselbe in einem QThread, und die Fehlerklassen `ImgBBError`,
+`ImgBBNetworkError`, `ImgBBApiError`, `ImgBBFileNotFoundError` unterscheiden
+die Ursachen.
+
+### Anderer Hoster: imgdb.io
+
+Statt zu ImgBB kann die Miniatur zu [imgdb.io](https://imgdb.io/docs)
+hochladen. Dort gibt es keinen API-Key; stattdessen legt man fest, wie lange
+das Bild bleibt:
+
+```python
+from qt_controls_pyrs import ImgDBClient
+
+client = ImgDBClient(ttl_s=3_600)      # 1 h; 0 = läuft nie ab
+thumb.setUploadClient(client)          # für mehrere Miniaturen derselbe Client
+```
+
+Erlaubt sind nur die Lebensdauern in `ImgDBClient.TTL_CHOICES` (1 h bis
+90 Tage oder nie) — imgdb.io würde andere still auf 72 h setzen, deshalb gibt
+es gleich einen `ValueError`. `setUploadClient()` nimmt genauso einen
+`ImgBBClient`; `None` heißt wieder ImgBB mit `imgbb_api_key`. Ein schon
+hochgeladenes Bild behält seine URL, auch wenn danach ein anderer Client
+gesetzt wird.
+
+Beide Hoster melden Fehler gleich: ihre Fehlerklassen (`ImgDBError`,
+`ImgDBNetworkError`, `ImgDBApiError`) erben von `UploadError`, und die
+Meldung ist mehrzeilig — Ursache, Datei, Ziel, Zeitlimit, Dauer, bei imgdb.io
+zusätzlich die Lebensdauer und bei HTTP 429 die Wartezeit.
 
 ## PromptEditor
 

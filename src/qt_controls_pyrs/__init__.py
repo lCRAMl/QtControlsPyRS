@@ -64,7 +64,8 @@ Eigenständige Widgets und Helfer, die sich wie ihre Qt-Vorbilder verhalten:
 * :class:`StatusBar` – Statuszeile, die lange Meldungen kurz aufklappt, ohne
   die Fensteraufteilung zu verändern.
 * :class:`ReferenceThumb` – Bild-Miniatur als Karte, deren Rahmen dem Zeiger
-  nachleuchtet; lädt die gewählte Datei zu ImgBB hoch und zeigt den Fortschritt.
+  nachleuchtet; lädt die gewählte Datei zu ImgBB oder imgdb.io hoch
+  (setUploadClient) und zeigt den Fortschritt.
 * :class:`PromptEditor` – Eingabefeld, das Abschnittsüberschriften hervorhebt.
 * :func:`flash_taskbar` – lässt den Taskleisten-Eintrag blinken (Windows).
 * ``Compact…`` – dichter gesetzte Fassungen von Knopf, Auswahlfeld,
@@ -123,7 +124,13 @@ _LAZY = {
     "ImgBBFileNotFoundError": "imgbb",
     "ImgBBNetworkError": "imgbb",
     "ImgBBUploadWorker": "imgbb",
+    "UploadError": "imgbb",
     "UploadResult": "imgbb",
+    "UploadWorker": "imgbb",
+    "ImgDBApiError": "imgdb",
+    "ImgDBClient": "imgdb",
+    "ImgDBError": "imgdb",
+    "ImgDBNetworkError": "imgdb",
     "ClickableLabel": "referencethumb",
     "CloseButton": "referencethumb",
     "ReferenceThumb": "referencethumb",
@@ -203,6 +210,10 @@ __all__ = [
     "ImgBBFileNotFoundError",
     "ImgBBNetworkError",
     "ImgBBUploadWorker",
+    "ImgDBApiError",
+    "ImgDBClient",
+    "ImgDBError",
+    "ImgDBNetworkError",
     "IntField",
     "LineToggle",
     "MONO_FAMILY",
@@ -219,7 +230,9 @@ __all__ = [
     "StatusBar",
     "StatusBarButton",
     "ThumbOverlay",
+    "UploadError",
     "UploadResult",
+    "UploadWorker",
     "WideResultGrid",
     "__version__",
     "compact_combo",
