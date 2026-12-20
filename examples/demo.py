@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor, QFont, QPalette
@@ -25,7 +26,7 @@ from qt_controls_pyrs import (
     HaloChart, HaloGroupBox, HaloLineEdit, HaloPromptBox, HaloRadioButton,
     HaloSlider,
     HaloSpinBox,
-    HaloTabWidget, HeartCheckBox, LineToggle, PromptEditor, PulseHaloButton,
+    HaloTabWidget, HaloTreeWidget, HeartCheckBox, LineToggle, PromptEditor, PulseHaloButton,
     RaisedButton, ReferenceThumb, ShineButton, SpreadButton, StatusBar
 )
 
@@ -140,6 +141,26 @@ class Demo(QWidget):
         self.prompt_editor = PromptEditor(["Motiv", "Stil", "Kamera"])
         prompt_layout.addWidget(self.prompt_editor)
         self.tabs.addTab(prompt_page, "Prompt")
+
+        # Dritter Reiter: HaloTreeWidget — Gruppen und Einträge mit Häkchen.
+        # Eine Gruppe hakt alles darunter an oder ab. Einträge mit einem
+        # Ordner, den es schon gibt, bieten per Rechtsklick "Im Explorer
+        # öffnen" – hier zeigt "Bilder" auf den eigenen Bilder-Ordner.
+        tree_page = QWidget()
+        tree_layout = QVBoxLayout(tree_page)
+        tree_layout.setContentsMargins(0, 16, 0, 0)
+        self.tree = HaloTreeWidget()
+        pictures = Path.home() / "Pictures"
+        for jahr, alben in (("2024", ["Premiere", "Pressetermin"]), ("2025", ["Interview", "Gala"])):
+            for name in alben:
+                self.tree.add_entry(f"{jahr}/{name}", name, ["Events", jahr], checked=jahr == "2025",
+                                    data=name)
+        self.tree.add_entry("bilder", "Bilder", ["Ordner"], folder=pictures)
+        self.tree.checked_changed.connect(
+            lambda gewaehlt, alle: self.status.setText(f"Baum: {gewaehlt} von {alle} gewählt")
+        )
+        tree_layout.addWidget(self.tree)
+        self.tabs.addTab(tree_page, "Baum")
 
         # Erst jetzt verbinden: addTab() meldet den ersten Reiter schon als
         # Wechsel, und die Statuszeile gibt es zu dem Zeitpunkt noch nicht.

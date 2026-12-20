@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Neu: `HaloTreeWidget` statt `QTreeWidget`, ein Baum zum Auswählen. Gruppen
+  entstehen über ihren Pfad, Einträge haben Schlüssel und Daten; Häkchen im
+  Stil der HaloCheckBox, eine Gruppe folgt ihren Einträgen („teilweise“) und
+  hakt beim Klick alles darunter an oder ab. `checked_keys()`,
+  `checked_data()`, `check_all()`, `check_where()`, das Signal
+  `checked_changed(gewählt, insgesamt)` und `set_checkable()` zum Sperren.
+  `highlight()`/`reveal()` scrollen einmal pro Takt statt bei jedem Aufruf.
+  Einträge können einen Ordner haben (`folder=`, `set_folder(parents=True)`
+  gibt den Gruppen die Elternordner); gibt es ihn schon, bietet ein
+  Rechtsklick „Im Explorer öffnen“, erweiterbar über `extend_context_menu()`.
+  Kommt aus dem Gallery Downloader.
+
 - Neuer Hoster imgdb.io: `ImgDBClient` (Modul `imgdb.py`) lädt ohne API-Key
   hoch; statt des Keys legt `ttl_s` die Lebensdauer fest (nur die Werte aus
   `ImgDBClient.TTL_CHOICES`, sonst `ValueError`). Fehlermeldungen mehrzeilig

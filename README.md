@@ -16,6 +16,7 @@ Bedienelemente für PyQt6, die sich nach außen wie ihre Qt-Vorbilder verhalten.
 | `HaloCommandBar` | `QToolBar` | Befehlsleiste wie ein Menüband: Gruppen mit Überschrift, große und kleine Knöpfe an `QAction`s; wird das Fenster schmal, fallen erst die Beschriftungen |
 | `HaloDialog`, `HaloMessageBox` | `QDialog`, `QMessageBox` | Dialog und Rückfrage ohne Windows-Rahmen: eigene Titelleiste zum Verschieben, feiner Rahmen mit Schein, Knöpfe mit eigener Beschriftung |
 | `HaloTabWidget` | `QTabWidget` | Reiter mit gleitendem Strich; beim Wechsel schiebt sich der Inhalt seitlich hinaus und der nächste herein |
+| `HaloTreeWidget` | `QTreeWidget` | Baum zum Auswählen: Gruppen und Einträge mit Häkchen im Halo-Stil, eine Gruppe hakt alles darunter an oder ab; Hervorhebung mit Mitscrollen, Rechtsklick „Im Explorer öffnen“ |
 | `HaloPromptBox` | `QPlainTextEdit` | Eingabefeld im Halo-Stil, das sich über Leisten mit Pfeil über den Inhalt darunter ausfährt |
 | `HaloChart` | — | Liniendiagramm: glühende Kurven über zurückhaltendem Gitter, Markierungslinien und Bänder für Soll- und Bereichswerte, unter der Maus ein Lineal mit den Werten aller Kurven |
 | `HaloSlider` | `QSlider` | Schieberegler: glühendes Band vom Anfang bis zum Griff, der Griff ein Ring, der unter der Maus und beim Ziehen heller wird; senkrecht wie waagerecht |
@@ -56,7 +57,8 @@ qt_controls_pyrs/
     dropdowns/    HaloDropdown
     spinboxes/    HaloSpinBox, HaloDoubleSpinBox
     tabs/         HaloTabWidget
-    formfields.py, halocommandbar.py, halodialog.py, halogroupbox.py, halolineedit.py, statusbar.py,
+    formfields.py, halocommandbar.py, halodialog.py, halogroupbox.py, halolineedit.py,
+    halotreewidget.py, statusbar.py,
     referencethumb.py, halopromptbox.py, haloscrollbar.py, halospectrum.py,
     audiosource.py, imgbb.py, imgdb.py, prompt_editor.py, flashtaskbar.py
 ```
@@ -490,6 +492,65 @@ Nicht unterstützt: Reiter an der Seite oder unten, Symbole, Schließknöpfe und
 verschiebbare Reiter — die Leiste zeichnet nur ihre Beschriftungen. Den
 Dokumentmodus schaltet das Widget selbst ein; ohne ihn käme der Qt-Rahmen um
 die Seiten zurück.
+
+## HaloTreeWidget
+
+```python
+from qt_controls_pyrs import HaloTreeWidget
+
+tree = HaloTreeWidget()
+for album in alben:
+    tree.add_entry(album.url, album.name, ["Events", "2024"],
+                   checked=album.neu, data=album, folder=album.ordner)
+tree.checked_changed.connect(lambda gewaehlt, alle: label.setText(f"{gewaehlt} von {alle}"))
+
+auswahl = tree.checked_data()        # die Daten der angehakten Einträge
+```
+
+Ein `QTreeWidget` zum Auswählen aus einer Struktur – gebaut für den Gallery
+Downloader, wo man nach dem Laden einer Galerie anhakt, welche Alben
+heruntergeladen werden.
+
+**Gruppen und Einträge.** Eine Gruppe entsteht über ihren Pfad
+(`group(["Events", "2024"])`, Eltern gleich mit) und ist aufgeklappt. Ein
+Eintrag hat einen eindeutigen Schlüssel und beliebige Daten (`add_entry`);
+`entry(key)` liefert das `QTreeWidgetItem`, an dem Text, Farbe und Tooltip
+wie gewohnt gesetzt werden. Das Aussehen neuer Gruppen bestimmt
+`decorate_group()` – hier oberste Ebene fett, eine Unterklasse setzt etwa
+ein Ordnersymbol davor.
+
+**Häkchen.** Die Kästchen sehen aus wie die der `HaloCheckBox`: feiner
+Rahmen, angehakt ein gefüllter Kern in der Signalfarbe, „teilweise“ ein
+blasser Kern. Das Häkchen einer Gruppe folgt ihren Einträgen, ein Klick
+darauf hakt alles darunter an oder ab. Gefragt wird mit `checked_keys()` oder
+`checked_data()` – in der Reihenfolge, in der die Einträge dazukamen –,
+gesetzt mit `set_checked()`, `check_all()` und `check_where(lambda key, data:
+…)`. `checked_changed(gewählt, insgesamt)` kommt einmal nach einer Reihe von
+Änderungen, nicht für jedes Häkchen. `set_checkable(False)` sperrt die
+Häkchen, solange die Auswahl nicht geändert werden darf; sichtbar bleiben sie.
+
+**Wo gerade gearbeitet wird.** `highlight(item)` legt einen Hintergrund in
+der Signalfarbe unter den Eintrag (die vorige Hervorhebung verschwindet) und
+scrollt ihn in die Mitte; `reveal(item)` scrollt nur. Beides geschieht einmal
+pro Durchlauf der Ereignisschleife: `scrollToItem` rechnet das Layout des
+ganzen Baums neu, und bei Hunderten neuer Einträge in kurzer Folge wäre das
+bei jedem einzelnen zu teuer (1400 Einträge: 0,2 s statt 9 s).
+
+**Ordner.** `add_entry(…, folder=…)` oder `set_folder(item, ordner,
+parents=True)` geben einem Eintrag seinen Ordner auf der Platte; mit
+`parents=True` bekommen die Gruppen darüber die Elternordner, der Baum bildet
+also die Ordner ab. Gibt es den Ordner schon, bietet ein Rechtsklick
+„📂 Im Explorer öffnen“ (über `QDesktopServices`, auf anderen Systemen der
+jeweilige Dateimanager). Eigene Menüeinträge kommen über
+`extend_context_menu(menu, item)` dazu.
+
+Die Farben kommen aus der Palette (`Text`) und `ACCENT`; gezeichnet wird über
+ein Stylesheet, das der Baum selbst baut und bei einem Wechsel der Palette
+erneuert. Ein eigenes `setStyleSheet()` ersetzt es.
+
+Einstellbar: `ACCENT` (auch je Baum mit `setAccentColor()`), `BOX`,
+`FILL_PAD`, `RADIUS`, `OUTLINE_ALPHA`, `PARTIAL_ALPHA`, `BORDER_ALPHA`,
+`SELECT_ALPHA`, `HIGHLIGHT_ALPHA`, `ITEM_PAD` und `OPEN_TEXT`.
 
 ## HaloPromptBox
 

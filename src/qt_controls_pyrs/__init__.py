@@ -45,6 +45,10 @@ Eigenständige Widgets und Helfer, die sich wie ihre Qt-Vorbilder verhalten:
 * :class:`HaloTabWidget` – Reiter statt ``QTabWidget``; beim Wechsel gleitet
   ein Strich zum neuen Reiter, und der Inhalt schiebt sich seitlich hinaus,
   während der nächste hereinkommt.
+* :class:`HaloTreeWidget` – Baum zum Auswählen statt ``QTreeWidget``: Gruppen
+  und Einträge mit Häkchen im Halo-Stil, eine Gruppe hakt alles darunter an
+  oder ab; Hervorhebung mit Mitscrollen und per Rechtsklick "Im Explorer
+  öffnen" für Einträge mit Ordner.
 * :class:`AnimatedToggle` – Schiebeschalter als Ersatz für ``QCheckBox``.
 * :class:`FrameToggle`, :class:`LineToggle`, :class:`HaloCheckBox` – Schalter im
   Halo-Stil: ein Rahmen mit gleitender Kugel, ein Strich mit laufender Kugel
@@ -111,6 +115,7 @@ from .prompt_editor import PromptEditor, PromptHighlighter
 from .spinboxes import HaloDoubleSpinBox, HaloSpinBox
 from .statusbar import StatusBar
 from .tabs import HaloTabWidget
+from .halotreewidget import HaloTreeWidget
 
 # Der ImgBB-Upload und die Miniatur, die ihn benutzt, werden erst beim ersten
 # Zugriff geladen. Sie ziehen `requests` nach, und das allein kostet beim Start
@@ -203,6 +208,7 @@ __all__ = [
     "HaloSpinBox",
     "HaloTabWidget",
     "HaloToolButton",
+    "HaloTreeWidget",
     "HeartCheckBox",
     "ImgBBApiError",
     "ImgBBClient",
