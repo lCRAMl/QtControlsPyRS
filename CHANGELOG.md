@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Neu: `HaloFolderList`, ein Ordnerbaum als feste Liste im Stil der
+  aufgeklappten HaloDropdown-Liste: gleitende Markierung, weiches Rollen,
+  HaloScrollBar. Unterordner rollen beim Aufklappen auf wie die Liste des
+  Dropdowns, der Pfeil dreht sich von › nach ↓. Rechts eine blasse Angabe je
+  Eintrag (etwa eine Anzahl), Geschwister deutsch sortiert. Signale
+  `item_selected` (auch beim erneuten Klick), `item_activated`,
+  `current_changed` und `context_menu_requested(data, pos)`; Aufklappzustand
+  und Auswahl überstehen `clear()`. Kommt aus dem PicPromptEditor.
+- `HaloTabWidget` schließbar wie im Browser: `setTabsClosable(True)` gibt jedem
+  Reiter ein selbst gezeichnetes × (unter der Maus auf rotem Kreis), ein Klick
+  darauf oder ein Mittelklick meldet `tabCloseRequested`. Einzelne Reiter
+  bleiben mit `setTabClosable(index, False)` fest. Schließbare Reiter sind so
+  breit wie ihr Text; wird es eng, werden sie gekürzt (ganzer Name im Tooltip),
+  dann blättern Pfeile. Ohne `setTabsClosable` bleibt alles wie bisher.
+- Version 0.5.0.
+
 - Neu: `HaloTreeWidget` statt `QTreeWidget`, ein Baum zum Auswählen. Gruppen
   entstehen über ihren Pfad, Einträge haben Schlüssel und Daten; Häkchen im
   Stil der HaloCheckBox, eine Gruppe folgt ihren Einträgen („teilweise“) und

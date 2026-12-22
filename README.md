@@ -15,7 +15,8 @@ Bedienelemente für PyQt6, die sich nach außen wie ihre Qt-Vorbilder verhalten.
 | `HaloGroupBox` | `QGroupBox` | Rahmen um eine Gruppe; die Überschrift sitzt in einer Lücke im oberen Strich |
 | `HaloCommandBar` | `QToolBar` | Befehlsleiste wie ein Menüband: Gruppen mit Überschrift, große und kleine Knöpfe an `QAction`s; wird das Fenster schmal, fallen erst die Beschriftungen |
 | `HaloDialog`, `HaloMessageBox` | `QDialog`, `QMessageBox` | Dialog und Rückfrage ohne Windows-Rahmen: eigene Titelleiste zum Verschieben, feiner Rahmen mit Schein, Knöpfe mit eigener Beschriftung |
-| `HaloTabWidget` | `QTabWidget` | Reiter mit gleitendem Strich; beim Wechsel schiebt sich der Inhalt seitlich hinaus und der nächste herein |
+| `HaloTabWidget` | `QTabWidget` | Reiter mit gleitendem Strich; beim Wechsel schiebt sich der Inhalt seitlich hinaus und der nächste herein; auf Wunsch schließbar wie im Browser |
+| `HaloFolderList` | `QTreeView` für Ordner | Ordnerbaum als feste Liste im Stil der aufgeklappten HaloDropdown-Liste: gleitende Markierung, weiches Rollen, Unterordner rollen beim Aufklappen auf, mit HaloScrollBar |
 | `HaloTreeWidget` | `QTreeWidget` | Baum zum Auswählen: Gruppen und Einträge mit Häkchen im Halo-Stil, eine Gruppe hakt alles darunter an oder ab; Hervorhebung mit Mitscrollen, Rechtsklick „Im Explorer öffnen“ |
 | `HaloPromptBox` | `QPlainTextEdit` | Eingabefeld im Halo-Stil, das sich über Leisten mit Pfeil über den Inhalt darunter ausfährt |
 | `HaloChart` | — | Liniendiagramm: glühende Kurven über zurückhaltendem Gitter, Markierungslinien und Bänder für Soll- und Bereichswerte, unter der Maus ein Lineal mit den Werten aller Kurven |
@@ -57,8 +58,8 @@ qt_controls_pyrs/
     dropdowns/    HaloDropdown
     spinboxes/    HaloSpinBox, HaloDoubleSpinBox
     tabs/         HaloTabWidget
-    formfields.py, halocommandbar.py, halodialog.py, halogroupbox.py, halolineedit.py,
-    halotreewidget.py, statusbar.py,
+    formfields.py, halocommandbar.py, halodialog.py, halofolderlist.py, halogroupbox.py,
+    halolineedit.py, halotreewidget.py, statusbar.py,
     referencethumb.py, halopromptbox.py, haloscrollbar.py, halospectrum.py,
     audiosource.py, imgbb.py, imgdb.py, prompt_editor.py, flashtaskbar.py
 ```
@@ -488,10 +489,109 @@ an ihrem Rahmen. Die Seiten selbst behalten die ganze Breite: ein
 `HaloDropdown` darauf hält seinen Rand selbst frei, alles andere bekommt ihn
 als Rand im Layout der Seite.
 
-Nicht unterstützt: Reiter an der Seite oder unten, Symbole, Schließknöpfe und
-verschiebbare Reiter — die Leiste zeichnet nur ihre Beschriftungen. Den
-Dokumentmodus schaltet das Widget selbst ein; ohne ihn käme der Qt-Rahmen um
-die Seiten zurück.
+### Schließbare Reiter
+
+```python
+tabs.setTabsClosable(True)
+tabs.setTabClosable(0, False)                 # die Startseite bleibt fest
+tabs.tabCloseRequested.connect(tabs.removeTab)
+```
+
+Wie im Browser: jeder Reiter trägt rechts ein ×, das unter der Maus auf einem
+roten Kreis steht — dasselbe Rot wie das X der `HaloDialog`. Ein Klick darauf
+oder ein Mittelklick auf den Reiter meldet `tabCloseRequested(index)`;
+entfernt wird der Reiter erst vom Programm, wie bei `QTabWidget`. Ein Klick
+aufs × wechselt nicht erst zu dem Reiter, und wer mit gedrückter Taste vom ×
+wegzieht, schließt nichts.
+
+Das × zeichnet die Leiste selbst, so wie die Beschriftung. Qt legt sonst je
+Reiter einen eigenen Knopf als Kind-Widget an, und der würde beim Schließen
+mitten in seinem eigenen Klick gelöscht. Hier gibt es nur die Leiste, und die
+lebt weiter.
+
+Schließbare Reiter sind so breit wie ihre Beschriftung und stehen links — gleich
+breit über die ganze Leiste hieße, dass jeder neue Reiter alle anderen schmaler
+zieht und das × bei jedem Öffnen wandert. Wird es eng, kürzt die Leiste die
+Beschriftungen (der ganze Name steht dann im Tooltip), und reicht auch das
+nicht, blättern Pfeile weiter.
+
+`setTabClosable(index, False)` macht einen Reiter fest. Gemerkt wird das an der
+Seite, nicht an der Nummer: es bleibt richtig, wenn davor Reiter dazukommen
+oder verschwinden. `isTabClosable(index)` fragt es ab.
+
+Einstellbar: `CLOSE_SIZE` (Trefferfläche und roter Kreis), `CLOSE_X` (halbe
+Länge der Striche), `CLOSE_GAP`, `CLOSE_ALPHA` (Deckkraft des × im Verhältnis
+zur Beschriftung) und `CLOSE_HOT`.
+
+Nicht unterstützt: Reiter an der Seite oder unten, Symbole und verschiebbare
+Reiter — die Leiste zeichnet nur Beschriftung und ×. Den Dokumentmodus
+schaltet das Widget selbst ein; ohne ihn käme der Qt-Rahmen um die Seiten
+zurück.
+
+## HaloFolderList
+
+```python
+from qt_controls_pyrs import HaloFolderList
+
+ordner = HaloFolderList()
+ordner.setPlaceholderText("Kein Ordner eingebunden")
+for node in knoten:                                   # Eltern vor ihren Kindern
+    ordner.add_item(node.id, node.name, parent=node.parent_id,
+                    detail=str(node.anzahl), tooltip=node.pfad, data=node)
+ordner.item_selected.connect(zeige_ordner)            # data des Eintrags
+ordner.context_menu_requested.connect(zeige_menue)    # data, globale Position
+```
+
+Die aufgeklappte Liste des `HaloDropdown`, fest im Fenster und mit
+Unterordnern — gebaut für den Ordnerbaum des PicPromptEditor. Dieselbe Fläche
+in der Eingabefarbe (`Base`) mit feinem Rahmen, dieselbe Markierung, die von
+Eintrag zu Eintrag gleitet, dasselbe weiche Rollen; als Bildlaufleiste steht
+die `HaloScrollBar` daneben.
+
+**Einträge** haben einen Schlüssel, eine Beschriftung, rechts daneben blass eine
+Angabe (`detail`, etwa eine Anzahl), einen Tooltip und beliebige Daten.
+`parent` ist der Schlüssel des Elternordners. Geschwister stehen deutsch
+sortiert wie bei `HaloDropdown.SORTED` (Ä bei A, „Ordner 2“ vor „Ordner 10“);
+`SORTED = False` lässt die Reihenfolge, in der sie dazukamen. Ein Neuaufbau mit
+tausend Einträgen kostet einen Durchlauf, nicht tausend: gezählt wird erst,
+wenn jemand fragt.
+
+**Aufklappen.** Ein Eintrag mit Unterordnern trägt links den Pfeil des
+Dropdowns; zu zeigt er nach rechts, auf dreht er sich nach unten. Ein Klick auf
+den Pfeil klappt nur, ohne zu wählen; ein Doppelklick, die Leertaste oder →/←
+klappen ebenso. Beim Aufklappen rollt der Block der Unterordner von seinem
+Eintrag aus auf, wie die Liste von der Leiste: die Kante wandert nach unten,
+jeder Eintrag blendet ein und gleitet ein paar Pixel nach, sobald sie ihn
+erreicht, und was darunter steht, rückt mit. Zuklappen läuft rückwärts.
+`set_expanded(key, offen, animated=False)` springt.
+
+**Markierung.** Sie folgt der Maus und gleitet, wenn die Maus die Liste
+verlässt, zum gewählten Eintrag zurück; die Tastatur übernimmt sie wie in der
+Dropdown-Liste. Der gewählte Eintrag steht fett und behält einen blassen Grund,
+solange die Markierung woanders steht. Während ein Kontextmenü offen ist,
+bleibt sie bei dessen Eintrag.
+
+**Signale.** `item_selected(data)` kommt bei jedem Klick auf einen Eintrag —
+auch auf den schon gewählten, damit ein Programm neu laden kann — und wenn die
+Tastatur den gewählten Eintrag wechselt. `set_current()` aus dem Programm
+meldet es nicht. `current_changed(data)` kommt bei jedem Wechsel, gleich
+woher; `item_activated(data)` bei Doppelklick und Enter;
+`context_menu_requested(data, globale_position)` beim Rechtsklick — das Menü
+baut das Programm. Ein Rechtsklick wählt nicht, wie im Explorer.
+
+**Neuaufbau.** Aufklappzustand und gewählter Eintrag überstehen `clear()`:
+kommen danach dieselben Schlüssel wieder, steht alles wie vorher. `reset()`
+vergisst auch das. Zum Abfragen und Setzen: `current_key()`, `current_data()`,
+`set_current(key)` (klappt die Eltern auf und rollt den Eintrag ins Bild),
+`expanded_keys()`, `set_expanded_keys()`, `expand_to()`, `expand_all()`,
+`collapse_all()`, `visible_keys()`, `key_at(pos)` und `scroll_to(key)`.
+Buchstaben springen zum nächsten sichtbaren Eintrag, der damit beginnt.
+
+Einstellbar: `ITEM_HEIGHT`, `INDENT`, `PAD`, `LIST_PAD`, `RADIUS`,
+`OUTLINE_ALPHA`, `HIGHLIGHT`, `CURRENT_ALPHA`, `DETAIL_ALPHA`, `SORTED`,
+`ARROW`, `ARROW_W`, `ARROW_MS`, `GLIDE_MS`, `SCROLL_MS`, `UNFOLD_MS`, `ITEM_MS`,
+`SLIDE` und `WHEEL_ROWS`. Die Farben kommen sonst aus der Palette (`Base`,
+`ButtonText`), wie bei der Dropdown-Liste.
 
 ## HaloTreeWidget
 

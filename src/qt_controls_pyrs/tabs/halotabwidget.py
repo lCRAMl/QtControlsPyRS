@@ -14,6 +14,11 @@
 # zeichnet: die alte Seite und die neue. Die echten Seiten bewegen sich nicht —
 # so gleitet es ruckfrei, egal wie viel auf einer Seite steht, und die
 # Unschärfe kostet nur einmal Rechenzeit, nicht in jedem Bild.
+#
+# Schließbare Reiter (setTabsClosable) zeichnen ihr × selbst, wie die
+# Beschriftung. Qt legt dafür sonst je Reiter einen Knopf als Kind-Widget an;
+# der würde beim Schließen mitten in seinem eigenen Klick gelöscht. Hier
+# bleibt nur die Leiste, und die lebt weiter.
 
 from __future__ import annotations
 
@@ -21,13 +26,13 @@ import math
 
 from PyQt6 import sip
 from PyQt6.QtCore import (
-    QAbstractAnimation, QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect,
-    QRectF, QSize, Qt, pyqtProperty
+    QAbstractAnimation, QEasingCurve, QEvent, QPoint, QPointF, QPropertyAnimation,
+    QRect, QRectF, QSize, Qt, pyqtProperty
 )
-from PyQt6.QtGui import QColor, QPainter, QPalette, QPixmap
+from PyQt6.QtGui import QColor, QPainter, QPalette, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QGraphicsBlurEffect, QGraphicsPixmapItem, QGraphicsScene, QTabBar, QTabWidget,
-    QWidget
+    QToolTip, QWidget
 )
 
 from ..buttons.hoverbuttons import _faded
@@ -39,6 +44,11 @@ _LINE_DAMPING = 25 / (2 * math.sqrt(200))    # Strich: stiffness 200, damping 25
 
 # Nach der eingestellten Dauer fehlt nur noch ein Tausendstel des Wegs.
 _REST = math.log(1000.0)
+
+# An dieser Eigenschaft der Seite steht, ob ihr Reiter ein × trägt. An der
+# Seite und nicht an der Nummer: so bleibt es richtig, wenn davor Reiter
+# dazukommen oder verschwinden.
+_CLOSABLE_PROPERTY = "haloTabClosable"
 
 
 def _clamp(value: float) -> float:
@@ -129,8 +139,16 @@ class HaloTabWidget(QTabWidget):
     und gleitender Inhalt genau an ihrem Rahmen. Die Seiten selbst bekommen
     weiter die ganze Breite — ein HaloDropdown darauf hält seinen Rand selbst.
 
-    Nicht unterstützt: Reiter an der Seite oder unten, Symbole, Schließknöpfe
-    und verschiebbare Reiter — die Leiste zeichnet nur ihre Beschriftungen.
+    Schließbar wie im Browser: `setTabsClosable(True)` gibt jedem Reiter rechts
+    ein ×; ein Klick darauf oder ein Mittelklick auf den Reiter meldet
+    `tabCloseRequested(index)` — entfernt wird der Reiter erst vom Programm,
+    wie bei QTabWidget. Einzelne Reiter bleiben mit
+    `setTabClosable(index, False)` fest. Schließbare Reiter sind so breit wie
+    ihre Beschriftung und stehen links; wird es eng, werden sie gekürzt, und
+    reicht auch das nicht, blättern Pfeile die Leiste weiter.
+
+    Nicht unterstützt: Reiter an der Seite oder unten, Symbole und
+    verschiebbare Reiter — die Leiste zeichnet nur Beschriftung und ×.
     """
 
     # --- Leiste ---
@@ -145,6 +163,13 @@ class HaloTabWidget(QTabWidget):
     LINE_MS     = 550         # so lange gleitet der Strich
     HOVER_MS    = 1250        # wie die Halo-Knöpfe: schnell hin, lang aus
 
+    # --- Schließen (setTabsClosable) ---
+    CLOSE_SIZE  = 18          # Trefferfläche des × (Kreis unter der Maus)
+    CLOSE_X     = 3.5         # halbe Länge der Striche des ×
+    CLOSE_GAP   = 6           # Abstand zwischen Beschriftung und ×
+    CLOSE_ALPHA = 0.55        # Deckkraft des × im Verhältnis zur Beschriftung
+    CLOSE_HOT   = "#ff4d4d"   # Kreis unter dem ×, wenn die Maus darauf steht
+
     # --- Inhalt ---
     SLIDE_MS    = 430         # so lange gleitet der Inhalt
     BLUR        = 8           # Unschärfe der gleitenden Seiten (0 = keine)
@@ -152,6 +177,7 @@ class HaloTabWidget(QTabWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         self._accent = QColor(self.ACCENT)
         self._shown: QWidget | None = None      # die Seite, die zuletzt aktiv war
+        self._closable = False
         super().__init__(parent)
 
         self.setTabBar(_HaloTabBar(self))
@@ -166,6 +192,9 @@ class HaloTabWidget(QTabWidget):
         self._curtain.hide()
 
         self.currentChanged.connect(self._on_current_changed)
+        # QTabWidget reicht das Signal der Leiste nur weiter, wenn sein eigenes
+        # setTabsClosable läuft — das hier bewusst nicht aufgerufen wird.
+        self.tabBar().tabCloseRequested.connect(self.tabCloseRequested.emit)
 
     # ==============================
     # Farbe
@@ -178,6 +207,54 @@ class HaloTabWidget(QTabWidget):
         """Die Farbe des Strichs, nur für dieses Widget."""
         self._accent = QColor(color)
         self.tabBar().update()
+
+    # ==============================
+    # Schließen
+    # ==============================
+
+    def tabsClosable(self) -> bool:  # noqa: N802 - Qt-Namensschema
+        return self._closable
+
+    def setTabsClosable(self, closable: bool) -> None:  # noqa: N802 - Qt-Namensschema
+        """Jeder Reiter bekommt ein ×, außer denen mit `setTabClosable(i, False)`.
+
+        Die Leiste zeichnet das × selbst; QTabBar.setTabsClosable bleibt aus,
+        sonst legte Qt zusätzlich seine eigenen Knöpfe darüber.
+        """
+        self._closable = bool(closable)
+        bar = self.tabBar()
+        # Schließbare Reiter sind so breit wie ihr Text, wie im Browser. Gleich
+        # breit über die ganze Leiste hieße: jeder neue Reiter zieht alle
+        # anderen schmaler, und das × wanderte bei jedem Öffnen.
+        bar.setExpanding(not self._closable)
+        bar.setUsesScrollButtons(self._closable)
+        bar._forget_close()
+        bar.updateGeometry()
+        bar.update()
+        self._place_bar()
+
+    def isTabClosable(self, index: int) -> bool:  # noqa: N802 - Qt-Namensschema
+        """Trägt dieser Reiter ein ×?"""
+        if not self._closable:
+            return False
+        page = self.widget(index)
+        if page is None:
+            return False
+        value = page.property(_CLOSABLE_PROPERTY)
+        return value is None or bool(value)
+
+    def setTabClosable(self, index: int, closable: bool) -> None:  # noqa: N802
+        """Einen einzelnen Reiter fest machen (False) oder wieder schließbar."""
+        page = self.widget(index)
+        if page is None:
+            return
+        page.setProperty(_CLOSABLE_PROPERTY, bool(closable))
+        bar = self.tabBar()
+        bar._forget_close()
+        # Die Breite hängt am × — Qt rechnet die Reiter erst nach einer
+        # Änderung des Textes neu aus.
+        bar.setTabText(index, bar.tabText(index))
+        bar.update()
 
     # ==============================
     # Wechsel
@@ -411,6 +488,9 @@ class _SlideCurtain(QWidget):
 class _HaloTabBar(QTabBar):
     """Die Leiste: gleich breite Reiter, darunter Grundlinie und Strich.
 
+    Mit schließbaren Reitern ist jeder so breit wie seine Beschriftung, und
+    rechts darin steht ein ×.
+
     Ihre Einstellungen holt sie sich aus dem HaloTabWidget, zu dem sie gehört.
     """
 
@@ -423,6 +503,9 @@ class _HaloTabBar(QTabBar):
         self._cold = -1           # Reiter, den die Maus eben verlassen hat
         self._hot_level = 0.0
         self._cold_level = 0.0
+        self._close_hot = -1      # Reiter, auf dessen × die Maus steht
+        self._close_down = -1     # Reiter, auf dessen × gedrückt wurde
+        self._middle_down = -1    # Reiter, auf dem die mittlere Taste gedrückt wurde
         super().__init__(tabs)
 
         self.setExpanding(True)
@@ -498,11 +581,13 @@ class _HaloTabBar(QTabBar):
     def tabInserted(self, index: int) -> None:
         super().tabInserted(index)
         self._forget_hover()
+        self._forget_close()
         self._jump_line()
 
     def tabRemoved(self, index: int) -> None:
         super().tabRemoved(index)
         self._forget_hover()
+        self._forget_close()
         self._jump_line()
 
     def tabLayoutChange(self) -> None:
@@ -564,12 +649,115 @@ class _HaloTabBar(QTabBar):
 
     def mouseMoveEvent(self, event) -> None:
         super().mouseMoveEvent(event)
-        index = self.tabAt(event.position().toPoint())
+        point = event.position().toPoint()
+        index = self.tabAt(point)
         self._set_hot(index if index >= 0 and self.isTabEnabled(index) else -1)
+        self._set_close_hot(self.close_index_at(point))
 
     def leaveEvent(self, event) -> None:
         super().leaveEvent(event)
         self._set_hot(-1)
+        self._set_close_hot(-1)
+
+    # ==============================
+    # Schließen
+    # ==============================
+
+    def _forget_close(self) -> None:
+        self._close_hot = self._close_down = self._middle_down = -1
+
+    def _set_close_hot(self, index: int) -> None:
+        if index != self._close_hot:
+            self._close_hot = index
+            self.update()
+
+    def close_hot(self) -> int:
+        """Der Reiter, auf dessen × die Maus gerade steht, oder −1."""
+        return self._close_hot
+
+    def _closable(self, index: int) -> bool:
+        return self._tabs.isTabClosable(index)
+
+    def close_rect(self, index: int) -> QRectF:
+        """Wo das × eines Reiters liegt; leer, wenn er keines hat."""
+        if not self._closable(index):
+            return QRectF()
+        tabs = self._tabs
+        rect = QRectF(self.tabRect(index))
+        size = float(tabs.CLOSE_SIZE)
+        # Mittig über dem Text, nicht über dem Strich darunter.
+        middle = rect.top() + (rect.height() - tabs.LINE) / 2.0
+        right = rect.right() - tabs.PAD + (size - 2 * tabs.CLOSE_X) / 2.0
+        return QRectF(right - size, middle - size / 2.0, size, size)
+
+    def close_index_at(self, point: QPoint) -> int:
+        """Der Reiter, dessen × an dieser Stelle liegt, oder −1."""
+        index = self.tabAt(point)
+        if index < 0 or not self.isTabEnabled(index):
+            return -1
+        return index if self.close_rect(index).contains(QPointF(point)) else -1
+
+    def mousePressEvent(self, event) -> None:
+        point = event.position().toPoint()
+        if event.button() == Qt.MouseButton.LeftButton:
+            index = self.close_index_at(point)
+            if index >= 0:
+                # Ein Klick aufs × wechselt nicht erst zu dem Reiter.
+                self._close_down = index
+                event.accept()
+                return
+        if event.button() == Qt.MouseButton.MiddleButton:
+            index = self.tabAt(point)
+            if index >= 0 and self._closable(index) and self.isTabEnabled(index):
+                self._middle_down = index
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        point = event.position().toPoint()
+        if event.button() == Qt.MouseButton.LeftButton and self._close_down >= 0:
+            index, self._close_down = self._close_down, -1
+            event.accept()
+            # Nur wenn die Maus noch auf demselben × steht — wer wegzieht,
+            # überlegt es sich anders, wie bei jedem Knopf.
+            if self.close_index_at(point) == index:
+                self._request_close(index)
+            return
+        if event.button() == Qt.MouseButton.MiddleButton and self._middle_down >= 0:
+            index, self._middle_down = self._middle_down, -1
+            event.accept()
+            if self.tabAt(point) == index:
+                self._request_close(index)
+            return
+        super().mouseReleaseEvent(event)
+
+    def _request_close(self, index: int) -> None:
+        self._set_close_hot(-1)
+        # Das Programm entfernt den Reiter, wie bei QTabWidget. Hier wird nichts
+        # gelöscht, was gerade noch im Ereignis steckt: die Leiste bleibt.
+        self.tabCloseRequested.emit(index)
+
+    def event(self, event) -> bool:
+        # Gekürzte Beschriftungen stehen ganz im Tooltip, wenn das Programm
+        # keinen eigenen gesetzt hat.
+        if event.type() == QEvent.Type.ToolTip:
+            index = self.tabAt(event.pos())
+            if index >= 0 and not self.tabToolTip(index) and self._elided(index):
+                QToolTip.showText(event.globalPos(), self.tabText(index), self)
+                return True
+        return super().event(event)
+
+    def _text_rect(self, index: int) -> QRectF:
+        tabs = self._tabs
+        rect = QRectF(self.tabRect(index)).adjusted(tabs.PAD, 0, -tabs.PAD, -tabs.LINE)
+        if self._closable(index):
+            rect.setRight(rect.right() - tabs.CLOSE_GAP - 2 * tabs.CLOSE_X)
+        return rect
+
+    def _elided(self, index: int) -> bool:
+        width = self.fontMetrics().horizontalAdvance(self.tabText(index))
+        return width > self._text_rect(index).width()
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
@@ -581,19 +769,31 @@ class _HaloTabBar(QTabBar):
     # Geometrie
     # ==============================
 
+    def _close_room(self, index: int) -> int:
+        """So viel breiter wird ein Reiter durch sein ×."""
+        if not self._closable(index):
+            return 0
+        tabs = self._tabs
+        return int(math.ceil(tabs.CLOSE_GAP + 2 * tabs.CLOSE_X))
+
     def tabSizeHint(self, index: int) -> QSize:
-        # Alle gleich breit — sonst verteilt Qt den freien Platz ungleich.
         metrics = self.fontMetrics()
+        tabs = self._tabs
+        if tabs.tabsClosable():
+            # Jeder so breit wie seine Beschriftung, dazu das ×.
+            text = metrics.horizontalAdvance(self.tabText(index))
+            return QSize(text + 2 * tabs.PAD + self._close_room(index), tabs.HEIGHT)
+        # Alle gleich breit — sonst verteilt Qt den freien Platz ungleich.
         widest = max(
             (metrics.horizontalAdvance(self.tabText(i)) for i in range(self.count())),
             default=0,
         )
-        return QSize(widest + 2 * self._tabs.PAD, self._tabs.HEIGHT)
+        return QSize(widest + 2 * tabs.PAD, tabs.HEIGHT)
 
     def minimumTabSizeHint(self, index: int) -> QSize:
         # Wird es eng, kürzt die Beschriftung mit „…".
-        return QSize(self.fontMetrics().horizontalAdvance("M…") + 2 * self._tabs.PAD,
-                     self._tabs.HEIGHT)
+        return QSize(self.fontMetrics().horizontalAdvance("M…") + 2 * self._tabs.PAD
+                     + self._close_room(index), self._tabs.HEIGHT)
 
     def _line_rect(self) -> QRectF:
         """Der Strich, zwischen zwei Reitern gleitend."""
@@ -649,10 +849,36 @@ class _HaloTabBar(QTabBar):
         painter.setFont(self.font())
         metrics = self.fontMetrics()
         for index in range(self.count()):
-            rect = QRectF(self.tabRect(index)).adjusted(tabs.PAD, 0, -tabs.PAD, -tabs.LINE)
+            rect = self._text_rect(index)
             text = metrics.elidedText(
                 self.tabText(index), Qt.TextElideMode.ElideRight, int(rect.width())
             )
-            painter.setPen(_faded(ink, self.label_alpha(index)))
+            alpha = self.label_alpha(index)
+            painter.setPen(_faded(ink, alpha))
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+            if self._closable(index):
+                self._paint_close(painter, index, ink, alpha)
         painter.end()
+
+    def _paint_close(self, painter: QPainter, index: int, ink: QColor, alpha: float) -> None:
+        """Das × eines Reiters; unter der Maus auf rotem Kreis, wie das X der HaloDialog."""
+        tabs = self._tabs
+        box = self.close_rect(index)
+        center = box.center()
+        painter.save()
+        if index == self._close_hot:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(_faded(QColor(tabs.CLOSE_HOT), 0.85))
+            painter.drawEllipse(center, box.width() / 2.0, box.height() / 2.0)
+            pen_color = QColor(Qt.GlobalColor.white)
+        else:
+            pen_color = _faded(ink, alpha * tabs.CLOSE_ALPHA)
+        pen = QPen(pen_color, 1.4)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        arm = tabs.CLOSE_X
+        painter.drawLine(QPointF(center.x() - arm, center.y() - arm),
+                         QPointF(center.x() + arm, center.y() + arm))
+        painter.drawLine(QPointF(center.x() - arm, center.y() + arm),
+                         QPointF(center.x() + arm, center.y() - arm))
+        painter.restore()

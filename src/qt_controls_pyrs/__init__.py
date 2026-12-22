@@ -45,6 +45,9 @@ Eigenständige Widgets und Helfer, die sich wie ihre Qt-Vorbilder verhalten:
 * :class:`HaloTabWidget` – Reiter statt ``QTabWidget``; beim Wechsel gleitet
   ein Strich zum neuen Reiter, und der Inhalt schiebt sich seitlich hinaus,
   während der nächste hereinkommt.
+* :class:`HaloFolderList` – Ordnerbaum als feste Liste im Stil der
+  aufgeklappten HaloDropdown-Liste: gleitende Markierung, weiches Rollen,
+  Unterordner rollen beim Aufklappen auf; mit HaloScrollBar.
 * :class:`HaloTreeWidget` – Baum zum Auswählen statt ``QTreeWidget``: Gruppen
   und Einträge mit Häkchen im Halo-Stil, eine Gruppe hakt alles darunter an
   oder ab; Hervorhebung mit Mitscrollen und per Rechtsklick "Im Explorer
@@ -104,6 +107,7 @@ from .formfields import (
 )
 from .halocommandbar import HaloCommandBar, HaloCommandGroup, HaloToolButton, tinted_pixmap
 from .halodialog import HaloDialog, HaloMessageBox
+from .halofolderlist import HaloFolderList
 from .halogroupbox import HaloGroupBox
 from .haloimageview import HaloImageView
 from .halolineedit import HaloLineEdit
@@ -157,7 +161,7 @@ def __dir__() -> list[str]:
     return sorted(set(globals()) | set(_LAZY))
 
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "AnimatedToggle",
@@ -196,6 +200,7 @@ __all__ = [
     "HaloDialog",
     "HaloDoubleSpinBox",
     "HaloDropdown",
+    "HaloFolderList",
     "HaloGroupBox",
     "HaloImageView",
     "HaloLineEdit",

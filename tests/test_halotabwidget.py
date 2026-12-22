@@ -1,6 +1,6 @@
 import pytest
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, Qt
+from PyQt6.QtCore import QEvent, QPoint, Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QLabel, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
@@ -352,3 +352,164 @@ def test_rand_wie_die_halo_knoepfe(qtbot, paint):
     # Gleich daneben gleitet wirklich etwas — sonst wäre „leer" nichts wert.
     assert len(colors(range(16, 40))) > 1
     settle(qtbot, tabs)
+
+
+# ==============================
+# Schließbare Reiter
+# ==============================
+
+def closable(qtbot, names=("Bibliothek", "Neueste", "Detail 1", "Detail 2"), width=640):
+    tabs = make(qtbot, names)
+    tabs.setTabsClosable(True)
+    tabs.setTabClosable(0, False)
+    tabs.resize(width, 260)
+    qtbot.wait(10)
+    return tabs
+
+
+def click_close(qtbot, tabs, index, button=Qt.MouseButton.LeftButton):
+    bar = tabs.tabBar()
+    point = bar.close_rect(index).center().toPoint()
+    qtbot.mouseMove(bar, point)
+    qtbot.mouseClick(bar, button, pos=point)
+
+
+def test_ohne_schliessen_kein_x(qtbot):
+    tabs = make(qtbot)
+
+    assert not tabs.tabsClosable()
+    assert not tabs.isTabClosable(0)
+    assert tabs.tabBar().close_rect(0).isEmpty()
+
+
+def test_schliessbare_reiter_sind_so_breit_wie_ihr_text(qtbot):
+    tabs = closable(qtbot, ("A", "Ein sehr viel längerer Name"))
+    bar = tabs.tabBar()
+
+    assert tabs.tabsClosable()
+    assert bar.tabRect(1).width() > bar.tabRect(0).width() + 40
+    # Links ausgerichtet, nicht über die ganze Breite verteilt
+    assert bar.tabRect(0).left() == 0
+    assert bar.tabRect(1).right() < tabs.width() - 50
+
+
+def test_fester_reiter_hat_kein_x(qtbot):
+    tabs = closable(qtbot)
+    bar = tabs.tabBar()
+
+    assert not tabs.isTabClosable(0)
+    assert bar.close_rect(0).isEmpty()
+    assert tabs.isTabClosable(1)
+    assert bar.tabRect(1).contains(bar.close_rect(1).center().toPoint())
+
+
+def test_klick_aufs_x_meldet_tab_close_requested(qtbot):
+    tabs = closable(qtbot)
+    tabs.setCurrentIndex(0)
+
+    with qtbot.waitSignal(tabs.tabCloseRequested, timeout=1000) as signal:
+        click_close(qtbot, tabs, 2)
+
+    assert signal.args == [2]
+    # Entfernt wird erst vom Programm; der Klick wechselt auch nicht dorthin.
+    assert tabs.count() == 4
+    assert tabs.currentIndex() == 0
+
+
+def test_klick_auf_den_reiter_neben_dem_x_wechselt_nur(qtbot):
+    tabs = closable(qtbot)
+    bar = tabs.tabBar()
+    requests = []
+    tabs.tabCloseRequested.connect(requests.append)
+
+    point = QPoint(bar.tabRect(2).left() + 8, bar.tabRect(2).center().y())
+    qtbot.mouseClick(bar, Qt.MouseButton.LeftButton, pos=point)
+
+    assert tabs.currentIndex() == 2
+    assert requests == []
+
+
+def test_wegziehen_vom_x_schliesst_nicht(qtbot):
+    tabs = closable(qtbot)
+    bar = tabs.tabBar()
+    requests = []
+    tabs.tabCloseRequested.connect(requests.append)
+
+    qtbot.mousePress(bar, Qt.MouseButton.LeftButton, pos=bar.close_rect(1).center().toPoint())
+    qtbot.mouseRelease(bar, Qt.MouseButton.LeftButton, pos=bar.tabRect(3).center())
+
+    assert requests == []
+
+
+def test_mittelklick_schliesst_nur_schliessbare(qtbot):
+    tabs = closable(qtbot)
+    bar = tabs.tabBar()
+    requests = []
+    tabs.tabCloseRequested.connect(requests.append)
+
+    qtbot.mouseClick(bar, Qt.MouseButton.MiddleButton, pos=bar.tabRect(0).center())
+    qtbot.mouseClick(bar, Qt.MouseButton.MiddleButton, pos=bar.tabRect(3).center())
+
+    assert requests == [3]
+
+
+def test_schliessen_im_signal_entfernt_den_reiter_ohne_absturz(qtbot, paint):
+    tabs = closable(qtbot)
+    tabs.tabCloseRequested.connect(tabs.removeTab)
+    tabs.setCurrentIndex(3)
+    settle(qtbot, tabs)
+
+    click_close(qtbot, tabs, 3)
+    click_close(qtbot, tabs, 2)
+
+    assert [tabs.tabText(i) for i in range(tabs.count())] == ["Bibliothek", "Neueste"]
+    assert tabs.tabBar().close_hot() == -1
+    paint(tabs)
+
+
+def test_fest_bleibt_an_der_seite_haengen(qtbot):
+    tabs = closable(qtbot)
+    fixed = tabs.widget(0)
+
+    tabs.insertTab(0, page("Davor"), "Davor")
+
+    assert tabs.indexOf(fixed) == 1
+    assert not tabs.isTabClosable(1)
+    assert tabs.isTabClosable(0)
+    tabs.setTabClosable(1, True)
+    assert tabs.isTabClosable(1)
+
+
+def test_x_unter_der_maus_wird_rot(qtbot, paint):
+    tabs = closable(qtbot)
+    bar = tabs.tabBar()
+    point = bar.close_rect(1).center().toPoint()
+
+    qtbot.mouseMove(bar, point)
+    qtbot.waitUntil(lambda: bar.close_hot() == 1, timeout=1000)
+
+    image = paint(bar).toImage()
+    color = image.pixelColor(point + QPoint(0, -int(bar.close_rect(1).height() / 2) + 3))
+    assert color.red() > 150 and color.green() < 120
+
+
+def test_enge_leiste_kuerzt_und_blaettert(qtbot, paint):
+    names = ["Bibliothek"] + [f"Ein ziemlich langer Reiter {n}" for n in range(12)]
+    tabs = closable(qtbot, names, width=500)
+    bar = tabs.tabBar()
+
+    # Gekürzt und mit Pfeilen zum Blättern statt über den Rand hinaus
+    assert bar.usesScrollButtons()
+    assert any(bar._elided(i) for i in range(bar.count()))
+    paint(tabs)
+
+
+def test_wieder_ausschalten_verteilt_die_breite(qtbot):
+    tabs = closable(qtbot, ("A", "Ein langer Name"))
+    tabs.setTabsClosable(False)
+    qtbot.wait(10)
+    bar = tabs.tabBar()
+
+    assert not tabs.isTabClosable(1)
+    widths = [bar.tabRect(i).width() for i in range(bar.count())]
+    assert max(widths) - min(widths) <= 1
