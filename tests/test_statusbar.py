@@ -192,3 +192,17 @@ def test_unbekannte_stufe_wird_abgelehnt(qtbot, host):
     bar = make(qtbot, host)
     with pytest.raises(ValueError):
         bar.show_message("x", "fatal")
+
+
+def test_ereignisse_nach_dem_abraeumen_werfen_nicht(host):
+    """Beim Abbau des Fensters meldet der Platzhalter noch Ereignisse, waehrend
+    Python die Zeile schon abgeraeumt hat; der Filter darf dann nicht werfen."""
+    from PyQt6.QtCore import QEvent
+
+    window, slot = host
+    status = StatusBar(slot, window)
+    saved = status.__dict__.pop("_slot")
+    try:
+        assert status.eventFilter(slot, QEvent(QEvent.Type.Resize)) is False
+    finally:
+        status._slot = saved

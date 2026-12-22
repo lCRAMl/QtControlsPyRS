@@ -281,7 +281,10 @@ class StatusBar(QFrame):
         self._update_arrows()
 
     def eventFilter(self, obj, event) -> bool:
-        if obj is self._slot and event.type() in (
+        # Beim Abbau des Fensters kann der Platzhalter noch Ereignisse melden,
+        # wenn Python diese Zeile schon abgeraeumt hat - dann fehlt _slot.
+        slot = getattr(self, "_slot", None)
+        if slot is not None and obj is slot and event.type() in (
             QEvent.Type.Resize,
             QEvent.Type.Move,
             QEvent.Type.Show,
