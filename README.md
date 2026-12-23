@@ -31,16 +31,16 @@ Bedienelemente für PyQt6, die sich nach außen wie ihre Qt-Vorbilder verhalten.
 | `ResultGrid` | — | Beschriftete Ergebniswerte in zwei Spalten im Halo-Rahmen; Zahlen in fester Laufweite untereinander |
 | `StaleBanner` | — | Band über einer Anzeige, die nicht mehr zu den aktuellen Eingaben gehört |
 | `StatusBar` | `QLabel` in einer Statuszeile | Klappt lange Meldungen kurz auf, ohne das Fenster zu verschieben; Warnungen und Fehler farbig, mit Knopf für Einzelheiten |
-| `ReferenceThumb` | — | Bild-Miniatur als Karte, deren Rahmen dem Mauszeiger nachleuchtet; lädt die Datei zu ImgBB oder imgdb.io hoch und zeigt den Fortschritt |
+| `ReferenceThumb` | — | Bild-Miniatur als Karte, deren Rahmen dem Mauszeiger nachleuchtet; lädt die Datei zum gewählten Hoster hoch (ImgBB, imgdb.io oder ein eigener) und zeigt den Fortschritt; Rechtsklick lädt neu hoch |
 | `PromptEditor` | `QTextEdit` | Hebt Abschnittsüberschriften im Text hervor |
 | `flash_taskbar()` | — | Lässt den Taskleisten-Eintrag blinken (Windows) |
 
 Die animierten Widgets holen ihre Farben aus der Palette und sehen deshalb im
 Hell- wie im Dunkelmodus richtig aus.
 
-Abhängigkeiten: PyQt6, dazu `requests` — das braucht nur der ImgBB-Upload von
+Abhängigkeiten: PyQt6, dazu `requests` — das braucht nur der Upload von
 `ReferenceThumb`, und es wird erst geladen, wenn jemand `ReferenceThumb` oder
-den ImgBB-Client tatsächlich anfasst. Der Import der Sammlung bleibt dadurch
+einen Upload-Client tatsächlich anfasst. Der Import der Sammlung bleibt dadurch
 bei rund 100 ms statt 280 ms. Für `HaloSpectrum` kommen `numpy` und `soundcard` dazu, zu
 haben über `pip install -e .[audio]`; ohne sie bleibt der Rest der Sammlung
 unberührt.
@@ -61,7 +61,7 @@ qt_controls_pyrs/
     formfields.py, halocommandbar.py, halodialog.py, halofolderlist.py, halogroupbox.py,
     halolineedit.py, halotreewidget.py, statusbar.py,
     referencethumb.py, halopromptbox.py, haloscrollbar.py, halospectrum.py,
-    audiosource.py, imgbb.py, imgdb.py, prompt_editor.py, flashtaskbar.py
+    audiosource.py, upload.py, imgbb.py, imgdb.py, prompt_editor.py, flashtaskbar.py
 ```
 
 `formfields.py` fasst zusammen, woraus ein Eingabeformular besteht:
@@ -125,7 +125,8 @@ python examples/demo.py
 
 Zeigt das Prompt-Feld, Schalter, Reiter, Auswahlfeld, Herz, alle Knöpfe, die
 Bild-Miniatur und die Statuszeile in einem Fenster, im Dunkelmodus. Mit gesetztem `IMGBB_API_KEY` lädt die Miniatur
-auch wirklich hoch, sonst bleibt es bei der Vorschau.
+zu ImgBB hoch, sonst bleibt es bei der Vorschau — bis man per Rechtsklick
+imgdb.io wählt, das ohne Key auskommt.
 
 ## GlowButton
 
@@ -1236,13 +1237,52 @@ thumb.setStartDir(anderer_pfad)        # auch zur Laufzeit
 
 Ein Klick öffnet den Dateidialog — mit `start_dir` bzw. `setStartDir()` gleich
 in einem bestimmten Ordner, sonst dort, wo Qt zuletzt war —, danach läuft der Upload im Hintergrund
-(`ImgBBUploadWorker`, eigener Thread) und ein schmaler Balken unter dem Bild
+(`UploadWorker`, eigener Thread) und ein schmaler Balken unter dem Bild
 zeigt den Fortschritt: blau während des Hochladens, grün bei Erfolg, rot bei
-einem Fehler. Ohne Schlüssel bleibt es bei der reinen Vorschau — es wird nichts
-hochgeladen.
+einem Fehler. Der Balken folgt den tatsächlich gesendeten Bytes, nicht festen
+Zwischenschritten. Fehlt dem aktiven Hoster der Key, bleibt es bei der reinen
+Vorschau — es wird nichts hochgeladen.
 
-Die drei Signale liefern immer den `index` mit, damit ein Feld aus mehreren
-Miniaturen mit einem einzigen Handler auskommt.
+Die Vorschau wird gleich in der Größe gelesen, die die Karte in echten Pixeln
+braucht: scharf auch bei 150 % Bildschirmskalierung, und ein großes JPEG ist
+schneller dekodiert. Die EXIF-Ausrichtung wird beachtet, ein Handyfoto steht
+also nicht quer. Eine Datei, die sich nicht lesen lässt, zeigt „Bild nicht
+lesbar“ und wird nicht hochgeladen.
+
+Die Signale liefern immer den `index` mit, damit ein Feld aus mehreren
+Miniaturen mit einem einzigen Handler auskommt: `image_selected(index, pfad)`,
+`upload_started(index, host_id)`, `uploaded(index, url)`,
+`upload_failed(index, fehler)` und `cleared(index)`. Den Pfad gibt
+`image_path()`, den Hoster der URL `upload_host()`.
+
+Wird ein Bild ausgetauscht oder entfernt, während es noch hochlädt, bricht der
+Upload wirklich ab — mitten im Senden, beim nächsten Stück. Von ihm kommt
+danach kein Signal mehr an. Der Thread hält sich selbst, bis er zu Ende ist;
+ein QThread, den Python zerstört, während er noch läuft, risse sonst das
+ganze Programm mit. Beim Beenden des Programms werden laufende Uploads
+abgebrochen (`UploadWorker.QUIT_WAIT_MS`, 2 s Wartezeit).
+
+### Rechtsklick
+
+| Eintrag | Was er tut |
+|---|---|
+| Dieses Bild neu hochladen | lädt das Bild noch einmal zum aktiven Hoster |
+| Alle Bilder neu hochladen | dasselbe für jede Miniatur nebeneinander, die ein Bild hat |
+| Dieses Bild hochladen zu ▸ | einmalig zu einem bestimmten Hoster; der aktive bleibt |
+| Alle Bilder hochladen zu ▸ | dasselbe für alle nebeneinander |
+| Hoster: … ▸ | wählt den aktiven Hoster — für alle Miniaturen nebeneinander |
+| URL kopieren | legt die Adresse des hochgeladenen Bildes in die Zwischenablage |
+
+„Nebeneinander“ heißt wie beim Leuchten: im selben Elternwidget. Die beiden
+„hochladen zu“-Untermenüs erscheinen erst, wenn es mehr als einen Hoster gibt.
+Ein Hoster, dem der Key fehlt, steht mit „(kein API-Key)“ gesperrt im Menü.
+Bis ein neuer Upload fertig ist, behält die Miniatur die alte URL; schlägt er
+fehl, bleibt sie stehen.
+
+Die Einträge sind auch Methoden: `reupload(host_id=None)`,
+`reupload_all(host_id=None)`, `choose_host(host_id)`, `copy_url()`. Eigene
+Einträge hängt eine Unterklasse in `extend_context_menu(menu)` an, das ganze
+Menü gibt `context_menu()`.
 
 ### Wie sie aussieht
 
@@ -1298,40 +1338,124 @@ nimmt `setGlowColor()` — eine Zuweisung an die Konstante wirkt dann nicht mehr
 
 Einstellbar: `THUMB_SIZE`, `WIDGET_HEIGHT`, `PROGRESS_HEIGHT`, `RADIUS`,
 `HOVER_SCALE`, `HOVER_MS`, `GLOW_MS`, `GLOW_SPREAD`, `GLOW_REACH`, `INNER_REACH`,
-`INNER_ALPHA`, `RIM_ALPHA` und die Farben `_COLOR_PROGRESS`,
-`_COLOR_UPLOADING`, `_COLOR_ERROR`. An der Decke: `ThumbOverlay.DIM` und
+`INNER_ALPHA`, `RIM_ALPHA`, die Farben `_COLOR_PROGRESS`,
+`_COLOR_UPLOADING`, `_COLOR_ERROR` und die Texte `FAILED_TEXT`,
+`UNREADABLE_TEXT`, `REUPLOAD_TEXT`, `REUPLOAD_ALL_TEXT`, `UPLOAD_TO_TEXT`,
+`UPLOAD_ALL_TO_TEXT`, `HOST_TEXT`, `COPY_URL_TEXT`, `NO_KEY_TEXT`. An der Decke: `ThumbOverlay.DIM` und
 `FADE_MS`, am X `CloseButton.SIZE`, `SPIN_MS`, `SPIN_TURNS` und `DANGER`.
 
-Der ImgBB-Zugriff liegt offen: `ImgBBClient` lädt eine Datei hoch (mit
-Fortschritts-Callback), `UploadWorker` (früher `ImgBBUploadWorker`, der Name
-gilt weiter) tut dasselbe in einem QThread, und die Fehlerklassen `ImgBBError`,
-`ImgBBNetworkError`, `ImgBBApiError`, `ImgBBFileNotFoundError` unterscheiden
-die Ursachen.
+### Hoster
 
-### Anderer Hoster: imgdb.io
+Woher eine Miniatur hochlädt, sagt ihre `UploadHosts`: die Liste der Hoster und
+welcher davon gerade aktiv ist. Ohne eigene Angabe hat jede Miniatur ImgBB mit
+`imgbb_api_key` (aktiv) und imgdb.io; `upload_endpoint` gilt dann für ImgBB,
+`upload_timeout_s` für beide.
 
-Statt zu ImgBB kann die Miniatur zu [imgdb.io](https://imgdb.io/docs)
-hochladen. Dort gibt es keinen API-Key; stattdessen legt man fest, wie lange
-das Bild bleibt:
+Mehrere Miniaturen sollten sich eine Auswahl teilen. Dann stellt der
+Rechtsklick auf eine alle um, und `active_changed` meldet es einmal — etwa zum
+Speichern in der config.ini:
 
 ```python
-from qt_controls_pyrs import ImgDBClient
+from qt_controls_pyrs import ImgBBClient, ImgDBClient, UploadHosts
 
+hosts = UploadHosts(
+    [ImgBBClient(imgbb_key), ImgDBClient(ttl_s=3_600)],
+    active=config.get("upload_host", "imgbb"),
+)
+hosts.active_changed.connect(lambda host_id: config.set("upload_host", host_id))
+
+for i in range(6):
+    thumbs.append(ReferenceThumb(index=i, upload_hosts=hosts))
+# oder später: thumb.setUploadHosts(hosts)
+```
+
+Jeder Hoster hat eine feste Kennung (`HOST_ID`, z. B. `"imgbb"`) und einen
+Namen fürs Menü (`HOST_NAME`). `UploadHosts` kennt `clients()`, `ids()`,
+`client(host_id)`, `add(client)` (gleiche Kennung ersetzt), `remove(host_id)`,
+`active_id()`, `active_client()` und `set_active(host_id)` (unbekannt:
+`ValueError`). Ein Hoster ohne Key darf in der Liste stehen; `is_ready()` ist
+dann falsch, und das Menü sperrt ihn.
+
+Der ältere Weg geht weiter: `setUploadClient(client)` nimmt den Client in die
+Auswahl der Miniatur auf und macht ihn aktiv, `None` heißt wieder ImgBB mit
+`imgbb_api_key`; `upload_client()` gibt den aktiven. `thumb.imgbb_api_key =
+key` setzt den Key des ImgBB-Clients der eigenen Voreinstellung. Ein schon
+hochgeladenes Bild behält seine URL, auch wenn danach ein anderer Hoster
+gewählt wird.
+
+#### imgdb.io — der Hoster ohne Key
+
+[imgdb.io](https://imgdb.io/docs) ist die Ausnahme: kein API-Key, dafür legt
+man fest, wie lange das Bild bleibt:
+
+```python
 client = ImgDBClient(ttl_s=3_600)      # 1 h; 0 = läuft nie ab
-thumb.setUploadClient(client)          # für mehrere Miniaturen derselbe Client
 ```
 
 Erlaubt sind nur die Lebensdauern in `ImgDBClient.TTL_CHOICES` (1 h bis
 90 Tage oder nie) — imgdb.io würde andere still auf 72 h setzen, deshalb gibt
-es gleich einen `ValueError`. `setUploadClient()` nimmt genauso einen
-`ImgBBClient`; `None` heißt wieder ImgBB mit `imgbb_api_key`. Ein schon
-hochgeladenes Bild behält seine URL, auch wenn danach ein anderer Client
-gesetzt wird.
+es gleich einen `ValueError`.
 
-Beide Hoster melden Fehler gleich: ihre Fehlerklassen (`ImgDBError`,
-`ImgDBNetworkError`, `ImgDBApiError`) erben von `UploadError`, und die
-Meldung ist mehrzeilig — Ursache, Datei, Ziel, Zeitlimit, Dauer, bei imgdb.io
-zusätzlich die Lebensdauer und bei HTTP 429 die Wartezeit.
+#### Eigener Hoster
+
+Ein neuer Hoster ist eine Unterklasse von `UploadClient` in einer eigenen
+Datei, wie `imgbb.py` und `imgdb.py`. Sie setzt Kennung, Namen, Ziel und ob ein
+Key nötig ist, und schreibt `upload_image()`. Zum Senden gibt es `_post()`: es
+misst die Zeit, meldet den Fortschritt und macht aus einem Netzwerkfehler eine
+mehrzeilige Meldung.
+
+```python
+from qt_controls_pyrs import UploadClient, UploadError, UploadResult
+from qt_controls_pyrs.upload import http_error_text, multipart_body, upload_details
+
+
+class FreeHostError(UploadError):
+    pass
+
+
+class FreeHostClient(UploadClient):
+    HOST_ID = "freehost"
+    HOST_NAME = "FreeHost"
+    NEEDS_API_KEY = True
+    UPLOAD_ENDPOINT = "https://freehost.example/api/upload"
+
+    def __init__(self, api_key, timeout=UploadClient.DEFAULT_TIMEOUT,
+                 upload_endpoint=UPLOAD_ENDPOINT):
+        self.api_key, self.timeout, self.upload_endpoint = api_key, timeout, upload_endpoint
+
+    def upload_image(self, local_path, progress_callback=None):
+        body, content_type = multipart_body(
+            {"key": self.api_key}, "image", local_path,
+            progress_callback, self.SEND_START, self.SEND_END,
+        )
+        response, details = self._post(
+            body, content_type,
+            lambda dauer: upload_details(local_path, "Datei", len(body),
+                                         self.upload_endpoint, self.timeout, dauer),
+            FreeHostError,
+        )
+        if response.status_code != 200:
+            raise FreeHostError(http_error_text(response, "", details))
+        return UploadResult(display_url=response.json()["url"])
+
+
+hosts.add(FreeHostClient(config.get("freehost_key", "")))   # steht jetzt im Menü
+```
+
+Der Key gehört in den Rumpf, nie in die URL — die steht in jeder Fehlermeldung.
+`multipart_body()` liest die Datei erst beim Senden; wer anders kodieren muss
+(wie ImgBB mit Base64), baut die bytes selbst und gibt sie `ProgressBody`.
+Wirft der Fortschritts-Callback, bricht das Senden ab — so wirkt
+`UploadWorker.cancel()`.
+
+Alle Hoster melden Fehler gleich: ihre Fehlerklassen erben von `UploadError`
+(bei ImgBB `ImgBBError`, `ImgBBNetworkError`, `ImgBBApiError`,
+`ImgBBFileNotFoundError`, bei imgdb.io `ImgDBError`, `ImgDBNetworkError`,
+`ImgDBApiError`), und die Meldung ist mehrzeilig — Ursache, Datei, Ziel,
+Zeitlimit, Dauer, bei imgdb.io zusätzlich die Lebensdauer und bei HTTP 429 die
+Wartezeit. Der gemeinsame Teil liegt in `upload.py`; `UploadWorker`,
+`UploadError` und `UploadResult` lassen sich weiter auch aus `imgbb.py`
+importieren, `ImgBBUploadWorker` gilt als alter Name.
 
 ## PromptEditor
 

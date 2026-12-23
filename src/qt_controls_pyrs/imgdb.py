@@ -1,7 +1,8 @@
 # imgdb.py
 #
 # Upload zu imgdb.io (https://imgdb.io/docs). Anders als bei ImgBB gibt es
-# keinen API-Key; dafür legt man fest, wie lange das Bild bleibt (ttl).
+# keinen API-Key — der einzige Hoster ohne; dafür legt man fest, wie lange das
+# Bild bleibt (ttl).
 #
 #   POST https://imgdb.io/api/v1/upload
 #   multipart/form-data: file=<Bild>, ttl=<Sekunden>
@@ -10,14 +11,18 @@
 
 from __future__ import annotations
 
-import mimetypes
 import os
-import time
-from typing import Callable
 
-import requests
-
-from .imgbb import UploadError, UploadResult, network_error_text, shorten, upload_details
+from .upload import (
+    ProgressCallback,
+    UploadClient,
+    UploadError,
+    UploadResult,
+    http_error_text,
+    multipart_body,
+    shorten,
+    upload_details,
+)
 
 
 class ImgDBError(UploadError):
@@ -32,7 +37,7 @@ class ImgDBApiError(ImgDBError):
     """imgdb.io hat geantwortet, aber nicht mit einer Bild-URL."""
 
 
-class ImgDBClient:
+class ImgDBClient(UploadClient):
     """Lädt Bilder zu imgdb.io hoch.
 
     ttl_s ist die Lebensdauer in Sekunden; erlaubt sind nur die Werte in
@@ -40,6 +45,9 @@ class ImgDBClient:
     auf 72 h setzen — deshalb wird er hier gleich abgelehnt.
     """
 
+    HOST_ID = "imgdb"
+    HOST_NAME = "imgdb.io"
+    NEEDS_API_KEY = False
     UPLOAD_ENDPOINT = "https://imgdb.io/api/v1/upload"
     DEFAULT_TIMEOUT = 30            # Sekunden, je Netzwerkschritt
     DEFAULT_TTL_S = 259_200         # 72 h, die Voreinstellung von imgdb.io
@@ -76,13 +84,14 @@ class ImgDBClient:
     def upload_image(
         self,
         local_path: str,
-        progress_callback: Callable[[float], None] | None = None,
+        progress_callback: ProgressCallback | None = None,
     ) -> UploadResult:
         """Lädt ein Bild zu imgdb.io hoch und gibt das Ergebnis zurück.
 
-        Die Fehlermeldungen sind mehrzeilig wie bei ImgBBClient: oben, was
-        schiefging, darunter Datei, Ziel, Lebensdauer, Zeitlimit, Dauer und
-        die technische Ursache.
+        Die Datei wird beim Senden gelesen, nicht vorher ganz in den Speicher;
+        der Fortschritt folgt den gesendeten Bytes. Die Fehlermeldungen sind
+        mehrzeilig wie bei ImgBBClient: oben, was schiefging, darunter Datei,
+        Ziel, Lebensdauer, Zeitlimit, Dauer und die technische Ursache.
 
         Raises:
             ImgDBError:        Datei nicht gefunden.
@@ -92,52 +101,34 @@ class ImgDBClient:
         if not os.path.isfile(local_path):
             raise ImgDBError(f"Datei nicht gefunden: {local_path}")
 
-        file_name = os.path.basename(local_path)
-        content_type = mimetypes.guess_type(file_name)[0] or "application/octet-stream"
         file_size = os.path.getsize(local_path)
+        body, content_type = multipart_body(
+            {"ttl": str(self.ttl_s)}, "file", local_path,
+            progress_callback, self.SEND_START, self.SEND_END,
+        )
 
         if progress_callback:
-            progress_callback(0.1)
+            progress_callback(self.SEND_START)
 
-        started = time.monotonic()
-        try:
-            with open(local_path, "rb") as file:
-                response = requests.post(
-                    self.upload_endpoint,
-                    files={"file": (file_name, file, content_type)},
-                    data={"ttl": str(self.ttl_s)},
-                    timeout=self.timeout,
-                )
-        except requests.exceptions.RequestException as exc:
-            elapsed_s = time.monotonic() - started
-            details = self._details(local_path, file_size, elapsed_s)
-            raise ImgDBNetworkError(network_error_text(exc, self.timeout, details)) from exc
-        elapsed_s = time.monotonic() - started
+        response, details = self._post(
+            body,
+            content_type,
+            lambda elapsed_s: self._details(local_path, file_size, elapsed_s),
+            ImgDBNetworkError,
+        )
 
-        if progress_callback:
-            progress_callback(0.9)
-
-        details = self._details(local_path, file_size, elapsed_s)
-
-        # Erfolg ist 201 (Created). Alles andere: {"error": "..."} — die
-        # Meldung kommt in die erste Zeile, die rohe Antwort nur weiter unten
-        # (eine HTML-Seite in der ersten Zeile verstümmelt ein QLabel).
+        # Erfolg ist 201 (Created). Alles andere: {"error": "..."}.
         if response.status_code not in (200, 201):
             message = ""
             try:
                 message = str(response.json().get("error", ""))
             except (ValueError, AttributeError):
                 pass
-            first_line = f"HTTP {response.status_code} {response.reason}"
-            if message:
-                first_line += f": {shorten(message)}"
-            lines = [first_line]
-            lines += details
+            extra = []
             retry_after = response.headers.get("Retry-After")
             if response.status_code == 429 and retry_after:
-                lines.append(f"Zu viele Uploads — erneut möglich in {retry_after} s")
-            lines.append(f"Antwort: {shorten(response.text)}")
-            raise ImgDBNetworkError("\n".join(lines))
+                extra.append(f"Zu viele Uploads — erneut möglich in {retry_after} s")
+            raise ImgDBNetworkError(http_error_text(response, message, details, extra))
 
         try:
             result = response.json()

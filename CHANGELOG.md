@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+- `ReferenceThumb` mit mehreren Hostern und Rechtsklickmenü. Neu
+  `UploadHosts`: die Liste der Hoster und welcher aktiv ist, geteilt von
+  mehreren Miniaturen (`upload_hosts=` bzw. `setUploadHosts()`), Signal
+  `active_changed(host_id)` zum Speichern. Ohne eigene Angabe hat jede
+  Miniatur ImgBB mit `imgbb_api_key` (aktiv) und imgdb.io, den einzigen Hoster
+  ohne Key. Rechtsklick: dieses Bild bzw. alle Bilder neu hochladen, gezielt zu
+  einem Hoster hochladen, den aktiven Hoster wählen (für alle Miniaturen
+  nebeneinander), URL kopieren; ein Hoster ohne Key steht gesperrt im Menü.
+  Als Methoden: `reupload()`, `reupload_all()`, `choose_host()`, `copy_url()`,
+  erweiterbar über `extend_context_menu()`. Dazu `image_path()`,
+  `upload_host()`, `is_uploading()` und das Signal `upload_started(index,
+  host_id)`. `setUploadClient()`, `upload_client()` und `imgbb_api_key`
+  gelten weiter.
+- Neuer Hoster = Unterklasse von `UploadClient` (`HOST_ID`, `HOST_NAME`,
+  `NEEDS_API_KEY`, `is_ready()`, `_post()`); `ImgBBClient` und `ImgDBClient`
+  sind jetzt solche. Der gemeinsame Teil zieht aus `imgbb.py` in das neue
+  Modul `upload.py`; alle alten Importe aus `imgbb.py` gehen weiter.
+- Echter Upload-Fortschritt: der Rumpf (`ProgressBody`, `multipart_body()`)
+  meldet beim Senden die gesendeten Bytes, statt starr von 0.1 auf 0.9 zu
+  springen. imgdb.io liest die Datei erst beim Senden. ImgBB sendet dasselbe
+  Formular wie bisher, kodiert es aber ohne den langsamen Weg über
+  `urlencode` (bei 30 MB Base64 0,06 statt 0,5 s).
+- Abbruch repariert: Wurde ein Bild während des Uploads ausgetauscht oder
+  entfernt, lief der Thread ohne Referenz weiter und konnte das Programm mit
+  „QThread: Destroyed while thread is still running“ beenden; `cancel()` wurde
+  nie gerufen. Jetzt bricht der Upload mitten im Senden ab
+  (`UploadCancelled`), meldet nichts mehr, und der Worker hält sich selbst, bis
+  sein Thread zu Ende ist. Beim Programmende werden laufende Uploads
+  abgebrochen. Späte Signale eines alten Uploads kommen nicht mehr an.
+- Vorschau scharf bei Bildschirmskalierung (in echten Pixeln gelesen, bei
+  JPEG gleich verkleinert dekodiert), mit EXIF-Ausrichtung, kleine Bilder nicht
+  mehr hochgerechnet. Unlesbare Datei: „Bild nicht lesbar“, kein Upload. Ein
+  neues Bild vergisst die URL und den Balken des vorigen. „Upload failed“
+  heißt jetzt „Upload fehlgeschlagen“ (`FAILED_TEXT`); alle Menütexte sind
+  Klassenkonstanten. Das Stylesheet des Balkens wird nur noch bei einem
+  Farbwechsel gesetzt.
+
 - Neu: `HaloFolderList`, ein Ordnerbaum als feste Liste im Stil der
   aufgeklappten HaloDropdown-Liste: gleitende Markierung, weiches Rollen,
   HaloScrollBar. Unterordner rollen beim Aufklappen auf wie die Liste des

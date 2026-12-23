@@ -4,23 +4,26 @@
 # Mauszeiger steht — nachgebaut nach dem bekannten CSS-Muster mit dem
 # `radial-gradient`, der dem Zeiger folgt. Liegt ein Bild darin, wandert das
 # Leuchten auf den Rahmen; darüber legt sich unter der Maus eine halbdurch-
-# sichtige Decke mit einem runden X-Knopf.
+# sichtige Decke mit einem runden X-Knopf. Das Bild wird zu einem wählbaren
+# Hoster hochgeladen (upload.py); der Rechtsklick lädt neu hoch.
 
 from __future__ import annotations
 
 import logging
 
 from PyQt6.QtCore import (
-    QAbstractAnimation, QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSizeF,
-    Qt, pyqtProperty, pyqtSignal as Signal
+    QAbstractAnimation, QEasingCurve, QPointF, QPropertyAnimation, QRectF, QSize,
+    QSizeF, Qt, pyqtProperty, pyqtSignal as Signal
 )
 from PyQt6.QtGui import (
-    QBrush, QColor, QCursor, QPainter, QPainterPath, QPalette, QPen, QPixmap,
-    QRadialGradient
+    QAction, QActionGroup, QBrush, QColor, QCursor, QGuiApplication, QImageReader, QPainter,
+    QPainterPath, QPalette, QPen, QPixmap, QRadialGradient
 )
-from PyQt6.QtWidgets import QFileDialog, QLabel, QPushButton, QWidget
+from PyQt6.QtWidgets import QFileDialog, QLabel, QMenu, QPushButton, QWidget
 
-from .imgbb import ImgBBClient, UploadWorker
+from .imgbb import ImgBBClient
+from .imgdb import ImgDBClient
+from .upload import UploadHosts, UploadWorker, host_id_of, host_name_of, is_ready
 
 logger = logging.getLogger(__name__)
 
@@ -278,13 +281,20 @@ class ReferenceThumb(QWidget):
     Maus legt sich eine halbdurchsichtige Decke mit einem runden X darüber:
     das X entfernt das Bild, ein Klick daneben tauscht es aus.
 
-    Ein gewähltes Bild wird sofort hochgeladen. Wohin, bestimmt der Client aus
-    `setUploadClient()` — ein ImgBBClient oder ImgDBClient. Ohne Client lädt
-    die Miniatur zu ImgBB mit `imgbb_api_key`; `upload_endpoint` und
-    `upload_timeout_s` legen dann fest, wohin und wie lange je Netzwerkschritt
-    gewartet wird. Ein Bild, das schon hochgeladen ist, behält seine URL,
-    auch wenn danach ein anderer Client gesetzt wird. Schlägt der Upload fehl, meldet `upload_failed` eine mehrzeilige
-    Beschreibung (Ursache, Datei, Ziel, Zeitlimit, Dauer).
+    Ein gewähltes Bild wird sofort hochgeladen, zum aktiven Hoster der
+    `UploadHosts` (setUploadHosts). Ohne eigene Auswahl hat jede Miniatur ImgBB
+    mit `imgbb_api_key` (aktiv) und imgdb.io ohne Key; `upload_endpoint` gilt
+    dann für ImgBB, `upload_timeout_s` für beide. Fehlt dem aktiven Hoster der
+    Key, bleibt es bei der Vorschau.
+
+    Rechtsklick: dieses Bild oder alle neu hochladen, gezielt zu einem Hoster
+    hochladen, den aktiven Hoster wählen (für alle Miniaturen nebeneinander)
+    und die URL kopieren. Eigene Einträge über extend_context_menu().
+
+    Ein Bild, das schon hochgeladen ist, behält seine URL, auch wenn danach
+    ein anderer Hoster gewählt wird. Schlägt der Upload fehl, meldet
+    `upload_failed` eine mehrzeilige Beschreibung (Ursache, Datei, Ziel,
+    Zeitlimit, Dauer).
 
     `image_selected` meldet den Pfad jedes geladenen Bildes. Damit kann das
     Programm etwa den Startordner des Dialogs nachführen (`setStartDir`).
@@ -292,6 +302,7 @@ class ReferenceThumb(QWidget):
 
     cleared = Signal(int)
     image_selected = Signal(int, str)   # Index, Pfad der gewählten Datei
+    upload_started = Signal(int, str)   # Index, HOST_ID des Hosters
     uploaded = Signal(int, str)
     upload_failed = Signal(int, str)
 
@@ -317,30 +328,51 @@ class ReferenceThumb(QWidget):
     _COLOR_UPLOADING = "#00bfff"
     _COLOR_ERROR = "#ff0000"
 
+    # --- Texte ---
+    FAILED_TEXT = "Upload\nfehlgeschlagen"
+    UNREADABLE_TEXT = "Bild nicht\nlesbar"
+    REUPLOAD_TEXT = "Dieses Bild neu hochladen"
+    REUPLOAD_ALL_TEXT = "Alle Bilder neu hochladen"
+    UPLOAD_TO_TEXT = "Dieses Bild hochladen zu"
+    UPLOAD_ALL_TO_TEXT = "Alle Bilder hochladen zu"
+    HOST_TEXT = "Hoster"
+    COPY_URL_TEXT = "URL kopieren"
+    NO_KEY_TEXT = "kein API-Key"
+
     def __init__(
-        self, index: int, imgbb_api_key: str, parent: QWidget | None = None,
+        self, index: int, imgbb_api_key: str = "", parent: QWidget | None = None,
         start_dir: str = "",
         upload_endpoint: str = ImgBBClient.UPLOAD_ENDPOINT,
         upload_timeout_s: float = ImgBBClient.DEFAULT_TIMEOUT,
+        upload_hosts: UploadHosts | None = None,
     ) -> None:
         self._hover = 0.0
         self._glow = 0.0
         super().__init__(parent)
 
         self.index = index
-        self.imgbb_api_key = imgbb_api_key
         self._start_dir = str(start_dir)
-        # Wohin hochgeladen wird und wie lange je Netzwerkschritt gewartet wird
-        self._upload_endpoint = upload_endpoint
-        self._upload_timeout_s = upload_timeout_s
         self.upload_url: str | None = None      # Ergebnis: Adresse des hochgeladenen Bildes
-        # Vom Programm gesetzter Client (setUploadClient); None = ImgBB mit Key
-        self._upload_client = None
+        self._upload_host: str | None = None    # HOST_ID, bei dem upload_url liegt
+        self._pending_host: str | None = None   # HOST_ID des laufenden Uploads
+
+        # Die eigene Voreinstellung: ImgBB mit Key (aktiv) und imgdb.io ohne.
+        self._imgbb = ImgBBClient(
+            imgbb_api_key, timeout=upload_timeout_s, upload_endpoint=upload_endpoint
+        )
+        self._own_hosts = UploadHosts(
+            [self._imgbb, ImgDBClient(timeout=upload_timeout_s)],
+            active=host_id_of(self._imgbb),
+            parent=self,
+        )
+        self._hosts = upload_hosts if upload_hosts is not None else self._own_hosts
 
         self._worker: UploadWorker | None = None
         self._uploading = False
+        self._path: str | None = None
         self._pixmap: QPixmap | None = None
         self._message = ""
+        self._progress_color = ""
         self._glow_color = QColor(self.GLOW_COLOR)
         self._light = QPointF(self.THUMB_SIZE / 2, self.THUMB_SIZE / 2)
 
@@ -366,7 +398,7 @@ class ReferenceThumb(QWidget):
         # Fortschrittsbalken unter der Karte
         self.progress = QLabel(self)
         self.progress.setGeometry(0, self.THUMB_SIZE, 0, self.PROGRESS_HEIGHT)
-        self.progress.setStyleSheet(f"background-color: {self._COLOR_PROGRESS};")
+        self._set_progress_color(self._COLOR_PROGRESS)
 
         # Decke mit dem X, genau über der Karte
         self.overlay = ThumbOverlay(self)
@@ -381,35 +413,43 @@ class ReferenceThumb(QWidget):
 
     def set_image(self, path: str) -> None:
         """Lädt ein Bild aus einem Dateipfad und startet den Upload."""
-        if self._uploading:
-            self._cancel_worker()
+        path = str(path)
+        self._cancel_worker()
 
-        self._pixmap = QPixmap(path).scaled(
-            self.THUMB_SIZE, self.THUMB_SIZE,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        self._message = ""
+        self._path = path
+        self._pixmap = self._load_preview(path)
+        # Die URL des vorigen Bildes gilt für das neue nicht mehr.
+        self.upload_url = None
+        self._upload_host = None
+        self._message = "" if self.has_image() else self.UNREADABLE_TEXT
+        self._reset_progress()
         self.update()
         # Steht die Maus wirklich darauf, deckt sie sich gleich auf — das X
         # dreht sich dann direkt nach dem Laden aus.
         self._sync_pointer()
         self.image_selected.emit(self.index, path)
-        self._start_upload(path)
+        if self.has_image():
+            self._start_upload(path)
 
     def clear(self) -> None:
         """Setzt das Thumbnail zurück und bricht einen laufenden Upload ab."""
         self._cancel_worker()
+        self._path = None
         self._pixmap = None
         self._message = ""
         self._reset_progress()
         self.overlay.conceal()
         self.upload_url = None
+        self._upload_host = None
         self.update()
         self.cleared.emit(self.index)
 
     def has_image(self) -> bool:
         return self._pixmap is not None and not self._pixmap.isNull()
+
+    def image_path(self) -> str | None:
+        """Der Pfad des angezeigten Bildes, oder nichts."""
+        return self._path
 
     def pixmap(self) -> QPixmap | None:
         """Die angezeigte Vorschau, oder nichts."""
@@ -419,12 +459,19 @@ class ReferenceThumb(QWidget):
         """Der Text, der gerade statt eines Bildes in der Karte steht."""
         return self._message
 
-    def set_progress(self, value: float, color: str = _COLOR_PROGRESS) -> None:
+    def is_uploading(self) -> bool:
+        return self._uploading
+
+    def upload_host(self) -> str | None:
+        """Die HOST_ID des Hosters, bei dem upload_url liegt, oder nichts."""
+        return self._upload_host
+
+    def set_progress(self, value: float, color: str | None = None) -> None:
         """Setzt den Fortschrittsbalken. value wird auf [0.0, 1.0] geclampt."""
         value = max(0.0, min(1.0, value))
         width = int(self.THUMB_SIZE * value)
         self.progress.setGeometry(0, self.THUMB_SIZE, width, self.PROGRESS_HEIGHT)
-        self.progress.setStyleSheet(f"background-color:{color};")
+        self._set_progress_color(color or self._COLOR_PROGRESS)
 
     def start_dir(self) -> str:
         """Der Ordner, den der Dateidialog zuerst zeigt."""
@@ -434,18 +481,6 @@ class ReferenceThumb(QWidget):
         """Legt fest, wo der Dateidialog aufgeht. Leer heißt: wie Qt es zuletzt hielt."""
         self._start_dir = str(path)
 
-    def upload_client(self):
-        """Der vom Programm gesetzte Client, oder None (dann ImgBB mit Key)."""
-        return self._upload_client
-
-    def setUploadClient(self, client) -> None:
-        """Legt fest, womit künftige Uploads laufen: ImgBBClient oder ImgDBClient.
-
-        None heißt: wie ohne Angabe, also ImgBB mit imgbb_api_key. Ein schon
-        hochgeladenes Bild behält seine URL.
-        """
-        self._upload_client = client
-
     def glow_color(self) -> QColor:
         return QColor(self._glow_color)
 
@@ -453,6 +488,187 @@ class ReferenceThumb(QWidget):
         """Die Farbe, in der Rahmen und Innenschein leuchten."""
         self._glow_color = QColor(color)
         self.update()
+
+    # ------------------------------------------------------------------
+    # Hoster
+    # ------------------------------------------------------------------
+
+    def upload_hosts(self) -> UploadHosts:
+        """Die Hoster-Auswahl, aus der diese Miniatur hochlädt."""
+        return self._hosts
+
+    def setUploadHosts(self, hosts: UploadHosts | None) -> None:
+        """Legt die Hoster-Auswahl fest; None heißt: die eigene Voreinstellung.
+
+        Mehrere Miniaturen mit derselben Auswahl wählen gemeinsam. Ein schon
+        hochgeladenes Bild behält seine URL.
+        """
+        self._hosts = hosts if hosts is not None else self._own_hosts
+
+    @property
+    def imgbb_api_key(self) -> str:
+        """Der Key des ImgBB-Clients der eigenen Voreinstellung."""
+        return getattr(self._imgbb, "api_key", "")
+
+    @imgbb_api_key.setter
+    def imgbb_api_key(self, key: str) -> None:
+        self._imgbb.api_key = key
+
+    def upload_client(self):
+        """Der Client, zu dem gerade hochgeladen wird (aktiver Hoster), oder None."""
+        return self._hosts.active_client()
+
+    def setUploadClient(self, client) -> None:
+        """Macht client zum aktiven Hoster der Auswahl dieser Miniatur.
+
+        Ein Client mit derselben HOST_ID wird dabei ersetzt — etwa ein
+        ImgDBClient mit anderer Lebensdauer. None heißt: wieder ImgBB mit
+        imgbb_api_key. Ein schon hochgeladenes Bild behält seine URL.
+        """
+        if client is None:
+            client = self._imgbb
+        self._hosts.add(client)
+        self._hosts.set_active(host_id_of(client))
+
+    def choose_host(self, host_id: str) -> None:
+        """Macht host_id zum aktiven Hoster — für alle Miniaturen nebeneinander.
+
+        Teilen sie eine Auswahl, wird sie einmal umgestellt; sonst jede, die
+        den Hoster kennt.
+        """
+        seen: set[int] = set()
+        for thumb in self._family():
+            hosts = thumb._hosts
+            if id(hosts) in seen:
+                continue
+            seen.add(id(hosts))
+            if hosts.client(host_id) is not None:
+                hosts.set_active(host_id)
+
+    # ------------------------------------------------------------------
+    # Neu hochladen
+    # ------------------------------------------------------------------
+
+    def can_upload(self, host_id: str | None = None) -> bool:
+        """Lässt sich das Bild jetzt hochladen — zum aktiven Hoster oder zu host_id?
+
+        Nein, wenn diese Miniatur den Hoster nicht kennt oder ihm der Key fehlt.
+        """
+        client = self._client_for(host_id)
+        return self.has_image() and client is not None and is_ready(client)
+
+    def reupload(self, host_id: str | None = None) -> bool:
+        """Lädt das Bild noch einmal hoch — zum aktiven Hoster oder zu host_id.
+
+        Ein laufender Upload wird dabei abgebrochen. False, wenn es nichts
+        hochzuladen gibt oder dem Hoster der Key fehlt.
+        """
+        if not self.can_upload(host_id):
+            return False
+        return self._start_upload(self._path, self._client_for(host_id))
+
+    def reupload_all(self, host_id: str | None = None) -> int:
+        """Lädt die Bilder aller Miniaturen nebeneinander neu hoch.
+
+        Jede nimmt ihren aktiven Hoster, oder host_id. Gibt zurück, wie viele
+        Uploads gestartet wurden.
+        """
+        return sum(1 for thumb in self._family() if thumb.reupload(host_id))
+
+    def copy_url(self) -> None:
+        """Legt die Adresse des hochgeladenen Bildes in die Zwischenablage."""
+        clipboard = QGuiApplication.clipboard()
+        if self.upload_url and clipboard is not None:
+            clipboard.setText(self.upload_url)
+
+    def _client_for(self, host_id: str | None):
+        if host_id is None:
+            return self._hosts.active_client()
+        return self._hosts.client(host_id)
+
+    # ------------------------------------------------------------------
+    # Rechtsklickmenü
+    # ------------------------------------------------------------------
+
+    def _host_label(self, client) -> str:
+        name = host_name_of(client)
+        return name if is_ready(client) else f"{name} ({self.NO_KEY_TEXT})"
+
+    @staticmethod
+    def _add_action(menu: QMenu, text: str, enabled: bool, slot) -> QAction:
+        action = QAction(text, menu)
+        action.setEnabled(enabled)
+        action.triggered.connect(lambda _checked=False: slot())
+        menu.addAction(action)
+        return action
+
+    @staticmethod
+    def _add_menu(menu: QMenu, title: str) -> QMenu:
+        sub = QMenu(title, menu)
+        menu.addMenu(sub)
+        return sub
+
+    def context_menu(self) -> QMenu:
+        """Das Menü für einen Rechtsklick. Unterklassen erweitern es über
+        extend_context_menu()."""
+        menu = QMenu(self)
+        family = self._family()
+        clients = self._hosts.clients()
+        active = self._hosts.active_client()
+
+        self._add_action(menu, self.REUPLOAD_TEXT, self.can_upload(), self.reupload)
+        self._add_action(
+            menu, self.REUPLOAD_ALL_TEXT,
+            any(thumb.can_upload() for thumb in family), self.reupload_all,
+        )
+
+        # Gezielt zu einem Hoster — erst sinnvoll, wenn es mehrere gibt.
+        if len(clients) > 1:
+            one = self._add_menu(menu, self.UPLOAD_TO_TEXT)
+            every = self._add_menu(menu, self.UPLOAD_ALL_TO_TEXT)
+            for client in clients:
+                host_id = host_id_of(client)
+                label = self._host_label(client)
+                self._add_action(
+                    one, label, self.can_upload(host_id),
+                    lambda h=host_id: self.reupload(h),
+                )
+                self._add_action(
+                    every, label, any(thumb.can_upload(host_id) for thumb in family),
+                    lambda h=host_id: self.reupload_all(h),
+                )
+
+        menu.addSeparator()
+        title = self.HOST_TEXT if active is None else f"{self.HOST_TEXT}: {host_name_of(active)}"
+        choice = self._add_menu(menu, title)
+        choice.setEnabled(bool(clients))
+        group = QActionGroup(choice)
+        for client in clients:
+            action = self._add_action(
+                choice, self._host_label(client), is_ready(client),
+                lambda h=host_id_of(client): self.choose_host(h),
+            )
+            action.setCheckable(True)
+            action.setChecked(client is active)
+            group.addAction(action)
+
+        menu.addSeparator()
+        self._add_action(menu, self.COPY_URL_TEXT, bool(self.upload_url), self.copy_url)
+
+        self.extend_context_menu(menu)
+        return menu
+
+    def extend_context_menu(self, menu: QMenu) -> None:
+        """Platz für eigene Einträge im Rechtsklickmenü. Hier: nichts."""
+
+    def contextMenuEvent(self, event) -> None:
+        # Kommt auch von der Decke und dem X: die nehmen ihn nicht an.
+        menu = self.context_menu()
+        menu.exec(event.globalPos())
+        menu.deleteLater()
+        event.accept()
+        # Solange das Menü offen war, hat Qt keine Maus-Ereignisse geschickt.
+        self._sync_pointer()
 
     # ------------------------------------------------------------------
     # Upload-Logik
@@ -468,57 +684,139 @@ class ReferenceThumb(QWidget):
         # Wo der Zeiger jetzt steht, muss die Karte selbst nachsehen.
         self._sync_pointer()
 
-    def _start_upload(self, path: str) -> None:
-        client = self._upload_client
-        if client is None:
-            # Ohne gesetzten Client wie früher: ImgBB, und nur mit Key.
-            if not self.imgbb_api_key:
-                logger.debug("Kein ImgBB-API-Key gesetzt – Upload wird übersprungen.")
-                return
-            client = ImgBBClient(
-                self.imgbb_api_key,
-                timeout=self._upload_timeout_s,
-                upload_endpoint=self._upload_endpoint,
-            )
+    def _load_preview(self, path: str) -> QPixmap | None:
+        """Die Vorschau, scharf auch auf skalierten Bildschirmen.
 
+        Gelesen wird gleich in der Größe, die die Karte in echten Pixeln
+        braucht — bei JPEG spart das den Großteil des Dekodierens. Die
+        Ausrichtung aus den EXIF-Daten wird beachtet, ein Handyfoto steht also
+        nicht quer. Kleine Bilder werden nicht hochgerechnet.
+        """
+        ratio = self.devicePixelRatioF()
+        side = max(1, round(self.THUMB_SIZE * ratio))
+        reader = QImageReader(path)
+        reader.setAutoTransform(True)
+        size = reader.size()
+        if size.isValid() and (size.width() > side or size.height() > side):
+            fit = size.scaled(side, side, Qt.AspectRatioMode.KeepAspectRatio)
+            reader.setScaledSize(QSize(max(1, fit.width()), max(1, fit.height())))
+        image = reader.read()
+        if image.isNull():
+            logger.warning("Bild nicht lesbar: %s (%s)", path, reader.errorString())
+            return None
+        if image.width() > side or image.height() > side:
+            image = image.scaled(
+                side, side,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        pixmap = QPixmap.fromImage(image)
+        pixmap.setDevicePixelRatio(ratio)
+        return pixmap
+
+    def _refresh_preview(self) -> None:
+        """Neu lesen, wenn die Karte auf einen anders skalierten Bildschirm kam."""
+        if self._pixmap is None or not self._path:
+            return
+        ratio = self.devicePixelRatioF()
+        if abs(self._pixmap.devicePixelRatio() - ratio) < 0.01:
+            return
+        fresh = self._load_preview(self._path)
+        if fresh is not None:
+            self._pixmap = fresh
+        else:
+            # Datei weg: die alte Vorschau bleibt — und es wird nicht bei jedem
+            # Zeichnen wieder versucht.
+            self._pixmap.setDevicePixelRatio(ratio)
+
+    def _start_upload(self, path: str, client=None) -> bool:
+        """Startet den Upload; False, wenn kein bereiter Hoster da ist."""
+        if client is None:
+            client = self._hosts.active_client()
+        if client is None or not is_ready(client):
+            name = host_name_of(client) if client is not None else "keiner"
+            logger.debug("Hoster %s nicht bereit (API-Key fehlt) – Upload wird übersprungen.", name)
+            return False
+
+        self._cancel_worker()
+        self._message = ""
         self._uploading = True
-        self._worker = UploadWorker(client, path)
-        self._worker.progress.connect(lambda v: self.set_progress(v, self._COLOR_UPLOADING))
-        self._worker.finished.connect(self._on_upload_finished)
-        self._worker.error.connect(self._on_upload_failed)
-        self._worker.start()
+        self._pending_host = host_id_of(client)
+        self.set_progress(0.0, self._COLOR_UPLOADING)
+        self.update()
+
+        worker = UploadWorker(client, path)
+        worker.progress.connect(self._on_upload_progress)
+        worker.finished.connect(self._on_upload_finished)
+        worker.error.connect(self._on_upload_failed)
+        self._worker = worker
+        worker.start()
+        self.upload_started.emit(self.index, self._pending_host)
+        return True
 
     def _cancel_worker(self) -> None:
-        """Trennt Signals des laufenden Workers, damit keine veralteten Callbacks feuern."""
-        if self._worker is not None:
-            try:
-                self._worker.progress.disconnect()
-                self._worker.finished.disconnect()
-                self._worker.error.disconnect()
-            except RuntimeError:
-                pass  # bereits getrennt
+        """Bricht den laufenden Upload ab; von ihm kommt danach nichts mehr an.
+
+        Fallen lassen darf die Miniatur ihn: der Worker hält sich selbst, bis
+        sein Thread zu Ende ist.
+        """
+        worker = self._worker
+        if worker is not None:
+            worker.cancel()
+            for signal, slot in (
+                (worker.progress, self._on_upload_progress),
+                (worker.finished, self._on_upload_finished),
+                (worker.error, self._on_upload_failed),
+            ):
+                try:
+                    signal.disconnect(slot)
+                except (TypeError, RuntimeError):
+                    pass  # bereits getrennt
             self._worker = None
         self._uploading = False
 
     def _reset_progress(self) -> None:
-        self.progress.setGeometry(0, self.THUMB_SIZE, 0, self.PROGRESS_HEIGHT)
-        self.progress.setStyleSheet(f"background-color: {self._COLOR_PROGRESS};")
+        self.set_progress(0.0, self._COLOR_PROGRESS)
+
+    def _set_progress_color(self, color: str) -> None:
+        # Ein Stylesheet zu setzen kostet; der Fortschritt ändert sich oft,
+        # die Farbe selten.
+        if color != self._progress_color:
+            self._progress_color = color
+            self.progress.setStyleSheet(f"background-color: {color};")
 
     # ------------------------------------------------------------------
     # Upload-Callbacks
     # ------------------------------------------------------------------
 
+    def _from_current_worker(self) -> bool:
+        """Kommt das Signal vom laufenden Upload? Von einem abgebrochenen nicht.
+
+        Ohne Absender (direkter Aufruf) zählt es.
+        """
+        sender = self.sender()
+        return sender is None or sender is self._worker
+
+    def _on_upload_progress(self, value: float) -> None:
+        if self._from_current_worker():
+            self.set_progress(value, self._COLOR_UPLOADING)
+
     def _on_upload_finished(self, url: str) -> None:
+        if not self._from_current_worker():
+            return
         self._uploading = False
         self.upload_url = url
+        self._upload_host = self._pending_host
         self.set_progress(1.0, self._COLOR_PROGRESS)
         self.uploaded.emit(self.index, url)
 
     def _on_upload_failed(self, error: str) -> None:
+        if not self._from_current_worker():
+            return
         self._uploading = False
         self.set_progress(1.0, self._COLOR_ERROR)
         logger.error("Upload Thumb %d fehlgeschlagen: %s", self.index, error)
-        self._message = "Upload\nfailed"
+        self._message = self.FAILED_TEXT
         self.update()
         self.upload_failed.emit(self.index, error)
 
@@ -702,6 +1000,7 @@ class ReferenceThumb(QWidget):
         inner_shape = self._rounded(inner, max(self.RADIUS - 1, 0))
         painter.fillPath(inner_shape, QBrush(palette.color(QPalette.ColorRole.Base)))
 
+        self._refresh_preview()
         if self.has_image():
             painter.save()
             painter.setClipPath(inner_shape)

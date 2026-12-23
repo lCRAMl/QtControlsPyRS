@@ -1,35 +1,37 @@
 # imgbb.py
 #
-# Upload zu ImgBB, dazu was alle Bild-Hoster gemeinsam nutzen (auch imgdb.py):
-# die Basisklasse UploadError, UploadResult, die Bausteine der Fehlertexte und
-# der Upload-Thread UploadWorker.
+# Upload zu ImgBB (https://api.imgbb.com). Braucht einen API-Key.
+#
+#   POST https://api.imgbb.com/1/upload
+#   application/x-www-form-urlencoded: key=<API-Key>, image=<Base64>
+#   Antwort 200: {"success": true, "data": {"display_url": ..., "delete_url": ...}}
+#
+# Was alle Hoster teilen, steht in upload.py. Die Namen von dort gibt es hier
+# weiter, damit älterer Code (from .imgbb import UploadWorker …) läuft.
 
 from __future__ import annotations
 
 import base64
-import logging
 import os
-import threading
-import time
-from dataclasses import dataclass
-from typing import Callable
+from urllib.parse import quote_plus
 
-import requests
-from PyQt6.QtCore import QThread, pyqtSignal as Signal
-
-logger = logging.getLogger(__name__)
+from .upload import (  # noqa: F401  (auch Wiederausgabe für älteren Code)
+    ProgressBody,
+    ProgressCallback,
+    UploadClient,
+    UploadError,
+    UploadResult,
+    UploadWorker,
+    http_error_text,
+    network_error_text,
+    shorten,
+    upload_details,
+)
 
 
 # ---------------------------------------------------------------------------
 # Eigene Fehlerklassen – damit Aufrufer gezielt fangen können
 # ---------------------------------------------------------------------------
-
-class UploadError(Exception):
-    """Basisklasse für alle Upload-Fehler, egal bei welchem Hoster.
-
-    Der Text ist für den Nutzer gedacht (mehrzeilig, siehe upload_details).
-    """
-
 
 class ImgBBError(UploadError):
     """Basisklasse für alle ImgBB-Fehler."""
@@ -48,86 +50,22 @@ class ImgBBApiError(ImgBBError):
 
 
 # ---------------------------------------------------------------------------
-# Result-Typ statt rohem dict
-# ---------------------------------------------------------------------------
-
-@dataclass(frozen=True)
-class UploadResult:
-    display_url: str
-    delete_url: str | None = None
-
-
-# ---------------------------------------------------------------------------
-# Bausteine der Fehlertexte (für alle Hoster)
-# ---------------------------------------------------------------------------
-
-def shorten(text: str, limit: int = 300) -> str:
-    """Kürzt lange Antworten für die Fehlermeldung."""
-    text = text.strip()
-    if len(text) <= limit:
-        return text
-    return text[:limit] + " …"
-
-
-def upload_details(
-    local_path: str,
-    sent_as: str,
-    sent_size: int,
-    endpoint: str,
-    timeout_s: float,
-    elapsed_s: float,
-) -> list[str]:
-    """Die Zeilen, die zu jeder Upload-Fehlermeldung gehören.
-
-    sent_as sagt, in welcher Form die Datei gesendet wurde ("Base64", "Datei"),
-    sent_size wie viele Bytes das waren.
-    """
-    file_mb = os.path.getsize(local_path) / 1_000_000
-    sent_mb = sent_size / 1_000_000
-    return [
-        f"Datei: {os.path.basename(local_path)} ({file_mb:.1f} MB, gesendet als "
-        f"{sent_as} {sent_mb:.1f} MB)",
-        f"Ziel: {endpoint}",
-        f"Zeitlimit: {timeout_s:g} s je Netzwerkschritt, Dauer bis zum Fehler: {elapsed_s:.1f} s",
-    ]
-
-
-def network_error_text(
-    exc: requests.exceptions.RequestException, timeout_s: float, details: list[str]
-) -> str:
-    """Mehrzeilige Meldung zu einem Fehler, bei dem keine Antwort ankam."""
-    # ConnectTimeout ist zugleich ein ConnectionError — deshalb zuerst prüfen.
-    if isinstance(exc, requests.exceptions.ConnectTimeout):
-        summary = f"Upload-Timeout: keine Verbindung zum Server innerhalb von {timeout_s:g} s."
-    elif isinstance(exc, requests.exceptions.ReadTimeout):
-        summary = f"Upload-Timeout: der Server hat nicht innerhalb von {timeout_s:g} s geantwortet."
-    elif isinstance(exc, requests.exceptions.Timeout):
-        summary = f"Upload-Timeout überschritten ({timeout_s:g} s)."
-    elif isinstance(exc, requests.exceptions.ConnectionError):
-        summary = "Verbindungsfehler beim Upload."
-    else:
-        summary = "Netzwerkfehler beim Upload."
-
-    lines = [summary]
-    lines += details
-    lines.append(f"Ursache: {type(exc).__name__}: {exc}")
-    return "\n".join(lines)
-
-
-# ---------------------------------------------------------------------------
 # Client
 # ---------------------------------------------------------------------------
 
-
-class ImgBBClient:
+class ImgBBClient(UploadClient):
     """Lädt Bilder zu ImgBB hoch.
 
     Upload-URL und Zeitlimit gibt das Programm vor (bei APIImageGenerator aus
     dessen config.ini); ohne Angabe gelten UPLOAD_ENDPOINT und DEFAULT_TIMEOUT.
+    Ohne API-Key ist der Client nicht bereit (is_ready()).
     """
 
+    HOST_ID = "imgbb"
+    HOST_NAME = "ImgBB"
+    NEEDS_API_KEY = True
     UPLOAD_ENDPOINT = "https://api.imgbb.com/1/upload"
-    DEFAULT_TIMEOUT = 30  # Sekunden, je Netzwerkschritt (Verbinden, Senden, Antwort)
+    DEFAULT_TIMEOUT = 30
 
     def __init__(
         self,
@@ -142,7 +80,7 @@ class ImgBBClient:
     def upload_image(
         self,
         local_path: str,
-        progress_callback: Callable[[float], None] | None = None,
+        progress_callback: ProgressCallback | None = None,
     ) -> UploadResult:
         """Lädt ein Bild auf ImgBB hoch und gibt das Ergebnis zurück.
 
@@ -152,7 +90,8 @@ class ImgBBClient:
 
         Args:
             local_path:         Dateipfad des lokalen Bildes.
-            progress_callback:  Optionaler Callback mit Fortschritt [0.0 - 1.0].
+            progress_callback:  Optionaler Callback mit Fortschritt [0.0 - 1.0],
+                                beim Senden nach den gesendeten Bytes.
 
         Raises:
             ImgBBFileNotFoundError: Datei nicht gefunden.
@@ -162,68 +101,46 @@ class ImgBBClient:
         if not os.path.isfile(local_path):
             raise ImgBBFileNotFoundError(f"Datei nicht gefunden: {local_path}")
 
-        # Datei chunk-weise Base64-kodieren, um RAM-Verbrauch zu begrenzen
-        encoded_string = self._encode_file(local_path)
+        encoded = self._encode_file(local_path)
+        sent_size = len(encoded)
+        body = self._form_body(self.api_key, encoded)
+        del encoded
 
         if progress_callback:
-            progress_callback(0.1)  # Kodierung abgeschlossen
+            progress_callback(self.SEND_START)  # Kodierung abgeschlossen
 
-        data = {
-            "key": self.api_key,
-            "image": encoded_string,
-        }
+        def details(elapsed_s: float) -> list[str]:
+            return upload_details(local_path, "Base64", sent_size,
+                                  self.upload_endpoint, self.timeout, elapsed_s)
 
-        started = time.monotonic()
-        try:
-            response = requests.post(
-                self.upload_endpoint,
-                data=data,
-                timeout=self.timeout,
-            )
-        except requests.exceptions.RequestException as exc:
-            elapsed_s = time.monotonic() - started
-            details = upload_details(local_path, "Base64", len(encoded_string),
-                                     self.upload_endpoint, self.timeout, elapsed_s)
-            raise ImgBBNetworkError(network_error_text(exc, self.timeout, details)) from exc
-        elapsed_s = time.monotonic() - started
+        response, lines = self._post(
+            ProgressBody([body], progress_callback, self.SEND_START, self.SEND_END),
+            "application/x-www-form-urlencoded",
+            details,
+            ImgBBNetworkError,
+        )
 
-        if progress_callback:
-            progress_callback(0.9)  # HTTP-Request abgeschlossen
-
-        details = upload_details(local_path, "Base64", len(encoded_string),
-                                 self.upload_endpoint, self.timeout, elapsed_s)
-
-        # HTTP-Fehler: die Fehlermeldung von ImgBB gehört in die erste Zeile,
-        # die rohe Antwort nur weiter unten. Eine HTML-Fehlerseite in der
-        # ersten Zeile würde ein QLabel als Rich Text deuten und verstümmeln.
         if response.status_code != 200:
             message = ""
             try:
-                body = response.json()
-                message = str(body.get("error", {}).get("message", ""))
+                message = str(response.json().get("error", {}).get("message", ""))
             except (ValueError, AttributeError):
                 pass
-            first_line = f"HTTP {response.status_code} {response.reason}"
-            if message:
-                first_line += f": {shorten(message)}"
-            lines = [first_line]
-            lines += details
-            lines.append(f"Antwort: {shorten(response.text)}")
-            raise ImgBBNetworkError("\n".join(lines))
+            raise ImgBBNetworkError(http_error_text(response, message, lines))
 
         try:
             result = response.json()
         except ValueError as exc:
-            lines = ["ImgBB hat mit HTTP 200 geantwortet, aber kein JSON geliefert."]
-            lines += details
-            lines.append(f"Antwort: {shorten(response.text)}")
-            raise ImgBBApiError("\n".join(lines)) from exc
+            text = ["ImgBB hat mit HTTP 200 geantwortet, aber kein JSON geliefert."]
+            text += lines
+            text.append(f"Antwort: {shorten(response.text)}")
+            raise ImgBBApiError("\n".join(text)) from exc
 
         if not result.get("success"):
-            lines = ["ImgBB meldet einen Fehler (success = false)."]
-            lines += details
-            lines.append(f"Antwort: {shorten(str(result))}")
-            raise ImgBBApiError("\n".join(lines))
+            text = ["ImgBB meldet einen Fehler (success = false)."]
+            text += lines
+            text.append(f"Antwort: {shorten(str(result))}")
+            raise ImgBBApiError("\n".join(text))
 
         return UploadResult(
             display_url=result["data"]["display_url"],
@@ -235,77 +152,20 @@ class ImgBBClient:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _encode_file(path: str, chunk_size: int = 65_536) -> str:
-        """Liest eine Datei chunk-weise ein und gibt Base64-kodierten String zurueck."""
-        chunks: list[bytes] = []
+    def _encode_file(path: str) -> str:
+        """Liest eine Datei und gibt sie Base64-kodiert zurück."""
         with open(path, "rb") as f:
-            while True:
-                chunk = f.read(chunk_size)
-                if not chunk:
-                    break
-                chunks.append(chunk)
-        return base64.b64encode(b"".join(chunks)).decode("utf-8")
+            return base64.b64encode(f.read()).decode("ascii")
 
+    @staticmethod
+    def _form_body(api_key: str, encoded: str) -> bytes:
+        """Der Rumpf wie bei urlencode({"key": …, "image": …}) — nur schneller.
 
-# ---------------------------------------------------------------------------
-# Worker
-# ---------------------------------------------------------------------------
-
-class UploadWorker(QThread):
-    """QThread, der einen Upload asynchron durchführt.
-
-    `client` ist ein ImgBBClient oder ImgDBClient — beide haben
-    upload_image(local_path, progress_callback) und werfen UploadError.
-
-    Signals:
-        progress(float):  Fortschritt 0.0 - 1.0.
-        finished(str):    Bild-URL nach erfolgreichem Upload.
-        error(str):       Fehlermeldung bei Misserfolg.
-    """
-
-    progress = Signal(float)
-    finished = Signal(str)
-    error = Signal(str)
-
-    def __init__(self, client, local_path: str) -> None:
-        super().__init__()
-        self.client = client
-        self.local_path = local_path
-        self._cancel_event = threading.Event()
-
-    def cancel(self) -> None:
-        """Signalisiert dem Worker, den Upload abzubrechen."""
-        self._cancel_event.set()
-
-    def run(self) -> None:
-        self.progress.emit(0.0)
-
-        if self._cancel_event.is_set():
-            return
-
-        def _progress_callback(value: float) -> None:
-            if not self._cancel_event.is_set():
-                self.progress.emit(value)
-
-        try:
-            result = self.client.upload_image(
-                self.local_path,
-                progress_callback=_progress_callback,
-            )
-
-            if self._cancel_event.is_set():
-                return
-
-            self.progress.emit(1.0)
-            self.finished.emit(result.display_url)
-
-        except UploadError as exc:
-            # Datei fehlt, Netzwerk, HTTP oder API — der Text sagt, was.
-            logger.error("Upload fehlgeschlagen (%s): %s", type(exc).__name__, exc)
-            self.error.emit(str(exc))
-        except Exception as exc:
-            logger.exception("Unerwarteter Fehler beim Upload: %s", exc)
-            self.error.emit(f"Unerwarteter Fehler: {exc}")
+        Im Base64-Alphabet müssen nur +, / und = maskiert werden; urlencode
+        ginge dafür Zeichen für Zeichen durch: bei 30 MB 0,5 s statt 0,06 s.
+        """
+        image = encoded.replace("+", "%2B").replace("/", "%2F").replace("=", "%3D")
+        return f"key={quote_plus(api_key)}&image={image}".encode("ascii")
 
 
 # Früherer Name, als es nur ImgBB gab — bleibt, damit vorhandener Code läuft.

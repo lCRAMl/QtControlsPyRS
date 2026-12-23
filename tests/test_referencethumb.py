@@ -204,7 +204,8 @@ def test_fehlgeschlagener_upload_meldet_und_zeigt_es(qtbot, paint):
         thumb._on_upload_failed("Netzwerk weg")
 
     assert signal.args == [2, "Netzwerk weg"]
-    assert "failed" in thumb.message().lower()
+    assert thumb.message() == ReferenceThumb.FAILED_TEXT
+    assert "fehlgeschlagen" in thumb.message()
     paint(thumb)
 
 
@@ -453,3 +454,340 @@ def test_upload_fehler_eines_beliebigen_hosters_wird_gemeldet(qtbot, bilddatei):
         thumb.set_image(bilddatei)
     thumb._worker.wait()
     assert signal.args == [2, "HTTP 413 Payload Too Large: file too large"]
+
+
+# ---------------------------------------------------------------------------
+# Hoster, Rechtsklickmenü, neu hochladen
+# ---------------------------------------------------------------------------
+
+from qt_controls_pyrs import ImgBBClient, ImgDBClient, UploadHosts, UploadWorker  # noqa: E402
+
+
+class _Hoster(_FakeClient):
+    """Ein Fake-Hoster mit Kennung, Namen und (fehlendem) Key."""
+
+    NEEDS_API_KEY = True
+
+    def __init__(self, host_id, url, api_key="k"):
+        super().__init__(url)
+        self.HOST_ID = host_id
+        self.HOST_NAME = host_id.upper()
+        self.api_key = api_key
+
+    def is_ready(self):
+        return bool(self.api_key)
+
+
+def aktionen(menu) -> dict:
+    """Text -> QAction, auch aus Untermenüs ("Unter/Eintrag")."""
+    out = {}
+    for action in menu.actions():
+        if action.isSeparator():
+            continue
+        if action.menu() is not None:
+            titel = action.menu().title()
+            out[titel] = action
+            for text, sub in aktionen(action.menu()).items():
+                out[f"{titel}/{text}"] = sub
+        else:
+            out[action.text()] = action
+    return out
+
+
+def hochgeladen(qtbot, thumb, ausloeser):
+    with qtbot.waitSignal(thumb.uploaded, timeout=3000) as signal:
+        ausloeser()
+    thumb._worker.wait()
+    return signal.args
+
+
+def test_voreinstellung_imgbb_mit_key_und_imgdb_ohne(qtbot):
+    thumb = make(qtbot, api_key="k")
+    hosts = thumb.upload_hosts()
+    assert hosts.ids() == ["imgbb", "imgdb"]
+    assert hosts.active_id() == "imgbb"
+    assert isinstance(thumb.upload_client(), ImgBBClient)
+
+    # Der Key lässt sich später setzen, wie früher das Attribut.
+    ohne = make(qtbot)
+    assert not ohne.upload_client().is_ready()
+    ohne.imgbb_api_key = "spaeter"
+    assert ohne.upload_client().is_ready()
+    assert ohne.imgbb_api_key == "spaeter"
+
+
+def test_upload_client_none_heisst_wieder_imgbb(qtbot):
+    thumb = make(qtbot, api_key="k")
+    thumb.setUploadClient(ImgDBClient(ttl_s=3_600))
+    assert thumb.upload_hosts().active_id() == "imgdb"
+    assert thumb.upload_hosts().client("imgdb").ttl_s == 3_600, "gleiche Kennung ersetzt"
+
+    thumb.setUploadClient(None)
+    assert thumb.upload_hosts().active_id() == "imgbb"
+    assert thumb.upload_client().api_key == "k"
+
+
+def test_pfad_wird_gemerkt_und_beim_leeren_vergessen(qtbot, bilddatei):
+    thumb = make(qtbot)
+    thumb.set_image(bilddatei)
+    assert thumb.image_path() == bilddatei
+    thumb.clear()
+    assert thumb.image_path() is None
+
+
+def test_neues_bild_vergisst_die_alte_url(qtbot, bilddatei):
+    thumb = make(qtbot)
+    thumb.setUploadClient(_FakeClient("https://alt/bild.png"))
+    hochgeladen(qtbot, thumb, lambda: thumb.set_image(bilddatei))
+    assert thumb.upload_url == "https://alt/bild.png"
+
+    thumb.setUploadClient(None)             # ImgBB ohne Key: kein Upload
+    thumb.set_image(bilddatei)
+    assert thumb.upload_url is None
+    assert thumb.upload_host() is None
+    assert thumb.progress.width() == 0
+
+
+def test_unlesbare_datei_zeigt_meldung_und_laedt_nicht(qtbot, paint, tmp_path):
+    kaputt = tmp_path / "kaputt.png"
+    kaputt.write_bytes(b"kein Bild")
+    thumb = make(qtbot)
+    client = _FakeClient("https://x/y.png")
+    thumb.setUploadClient(client)
+
+    thumb.set_image(str(kaputt))
+
+    assert not thumb.has_image()
+    assert thumb.message() == ReferenceThumb.UNREADABLE_TEXT
+    assert thumb._worker is None and client.pfade == []
+    paint(thumb)
+
+
+def test_vorschau_in_echter_pixelgroesse(qtbot, tmp_path):
+    gross = QImage(1600, 800, QImage.Format.Format_RGB32)
+    gross.fill(QColor("#884422"))
+    pfad = tmp_path / "gross.jpg"
+    assert gross.save(str(pfad))
+    klein = QImage(40, 30, QImage.Format.Format_RGB32)
+    klein.fill(QColor("#224488"))
+    pfad_klein = tmp_path / "klein.png"
+    assert klein.save(str(pfad_klein))
+
+    thumb = make(qtbot)
+    seite = round(ReferenceThumb.THUMB_SIZE * thumb.devicePixelRatioF())
+
+    thumb.set_image(str(pfad))
+    vorschau = thumb.pixmap()
+    assert (vorschau.width(), vorschau.height()) == (seite, seite // 2)
+    assert vorschau.devicePixelRatio() == thumb.devicePixelRatioF()
+
+    thumb.set_image(str(pfad_klein))
+    assert (thumb.pixmap().width(), thumb.pixmap().height()) == (40, 30), "nicht hochgerechnet"
+
+
+def test_menue_ohne_bild_und_ohne_key(qtbot):
+    thumb = make(qtbot)
+    menu = aktionen(thumb.context_menu())
+
+    assert not menu[ReferenceThumb.REUPLOAD_TEXT].isEnabled()
+    assert not menu[ReferenceThumb.REUPLOAD_ALL_TEXT].isEnabled()
+    assert not menu[ReferenceThumb.COPY_URL_TEXT].isEnabled()
+    # Der Hoster ohne Key steht da, ist aber gesperrt; imgdb.io geht immer.
+    hoster = "Hoster: ImgBB"
+    assert menu[f"{hoster}/ImgBB (kein API-Key)"].isChecked()
+    assert not menu[f"{hoster}/ImgBB (kein API-Key)"].isEnabled()
+    assert menu[f"{hoster}/imgdb.io"].isEnabled()
+    assert f"{ReferenceThumb.UPLOAD_TO_TEXT}/imgdb.io" in menu
+
+
+def test_menue_dieses_bild_neu_hochladen(qtbot, bilddatei):
+    thumb = make(qtbot)
+    client = _Hoster("eins", "https://eins/bild.png")
+    thumb.setUploadClient(client)
+    hochgeladen(qtbot, thumb, lambda: thumb.set_image(bilddatei))
+
+    menu = aktionen(thumb.context_menu())
+    assert menu[ReferenceThumb.REUPLOAD_TEXT].isEnabled()
+    args = hochgeladen(qtbot, thumb, menu[ReferenceThumb.REUPLOAD_TEXT].trigger)
+
+    assert args == [2, "https://eins/bild.png"]
+    assert client.pfade == [bilddatei, bilddatei]
+    assert thumb.upload_host() == "eins"
+
+
+def test_menue_gezielt_zu_einem_anderen_hoster(qtbot, bilddatei):
+    thumb = make(qtbot)
+    eins, zwei = _Hoster("eins", "https://eins/x.png"), _Hoster("zwei", "https://zwei/x.png")
+    thumb.setUploadHosts(UploadHosts([eins, zwei], active="eins"))
+    hochgeladen(qtbot, thumb, lambda: thumb.set_image(bilddatei))
+
+    menu = aktionen(thumb.context_menu())
+    args = hochgeladen(qtbot, thumb, menu[f"{ReferenceThumb.UPLOAD_TO_TEXT}/ZWEI"].trigger)
+
+    assert args == [2, "https://zwei/x.png"]
+    assert zwei.pfade == [bilddatei]
+    assert thumb.upload_host() == "zwei"
+    assert thumb.upload_hosts().active_id() == "eins", "gezielt heißt: nur dieses Mal"
+
+
+def test_hoster_ohne_key_ist_im_menue_gesperrt(qtbot, bilddatei):
+    thumb = make(qtbot)
+    ohne = _Hoster("ohne", "https://ohne/x.png", api_key="")
+    thumb.setUploadHosts(UploadHosts([_Hoster("eins", "https://eins/x.png"), ohne]))
+    hochgeladen(qtbot, thumb, lambda: thumb.set_image(bilddatei))
+
+    menu = aktionen(thumb.context_menu())
+    assert not menu[f"{ReferenceThumb.UPLOAD_TO_TEXT}/OHNE (kein API-Key)"].isEnabled()
+    assert not menu["Hoster: EINS/OHNE (kein API-Key)"].isEnabled()
+    assert not thumb.reupload("ohne")
+
+
+def make_reihe(qtbot, hosts=None, anzahl=3):
+    host = QWidget()
+    layout = QHBoxLayout(host)
+    thumbs = [ReferenceThumb(i, "", upload_hosts=hosts) for i in range(anzahl)]
+    for thumb in thumbs:
+        layout.addWidget(thumb)
+    qtbot.addWidget(host)
+    host.show()
+    qtbot.waitExposed(host)
+    return host, thumbs
+
+
+def test_alle_bilder_neu_hochladen(qtbot, bilddatei):
+    client = _Hoster("eins", "https://eins/x.png")
+    hosts = UploadHosts([client])
+    host, (erste, zweite, leere) = make_reihe(qtbot, hosts)
+    for thumb in (erste, zweite):
+        hochgeladen(qtbot, thumb, lambda t=thumb: t.set_image(bilddatei))
+    client.pfade.clear()
+
+    gestartet = []
+    for thumb in (erste, zweite, leere):
+        thumb.upload_started.connect(lambda i, h: gestartet.append((i, h)))
+    menu = aktionen(leere.context_menu())
+    assert not menu[ReferenceThumb.REUPLOAD_TEXT].isEnabled(), "die leere hat kein Bild"
+    assert menu[ReferenceThumb.REUPLOAD_ALL_TEXT].isEnabled()
+
+    menu[ReferenceThumb.REUPLOAD_ALL_TEXT].trigger()
+    for thumb in (erste, zweite):
+        qtbot.waitUntil(lambda t=thumb: not t.is_uploading(), timeout=3000)
+        thumb._worker.wait()
+
+    assert sorted(gestartet) == [(0, "eins"), (1, "eins")]
+    assert client.pfade == [bilddatei, bilddatei]
+
+
+def test_hoster_wahl_gilt_fuer_alle_nebeneinander(qtbot):
+    hosts = UploadHosts([ImgBBClient("k"), ImgDBClient()])
+    gemeldet = []
+    hosts.active_changed.connect(gemeldet.append)
+    host, (erste, zweite, dritte) = make_reihe(qtbot, hosts)
+
+    aktionen(zweite.context_menu())["Hoster: ImgBB/imgdb.io"].trigger()
+
+    assert gemeldet == ["imgdb"], "eine gemeinsame Auswahl meldet sich einmal"
+    assert all(t.upload_hosts().active_id() == "imgdb" for t in (erste, zweite, dritte))
+
+
+def test_hoster_wahl_auch_ohne_gemeinsame_auswahl(qtbot):
+    host, thumbs = make_reihe(qtbot)        # jede hat ihre eigene Voreinstellung
+    thumbs[0].choose_host("imgdb")
+    assert [t.upload_hosts().active_id() for t in thumbs] == ["imgdb"] * 3
+
+
+def test_url_kopieren(qtbot, bilddatei):
+    from PyQt6.QtGui import QGuiApplication
+
+    thumb = make(qtbot)
+    thumb.setUploadClient(_FakeClient("https://kopie/bild.png"))
+    hochgeladen(qtbot, thumb, lambda: thumb.set_image(bilddatei))
+
+    aktionen(thumb.context_menu())[ReferenceThumb.COPY_URL_TEXT].trigger()
+    assert QGuiApplication.clipboard().text() == "https://kopie/bild.png"
+
+
+def test_rechtsklick_oeffnet_das_menue_auch_auf_decke_und_x(qtbot, monkeypatch, bilddatei):
+    """Ein echter Rechtsklick, über das Fenster — nur dort erzeugt Qt das
+    Kontextmenü-Ereignis. Die Decke nimmt Mausklicks an; das Menü muss
+    trotzdem kommen."""
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QMenu
+
+    thumb = make(qtbot)
+    geoeffnet = []
+    monkeypatch.setattr(QMenu, "exec", lambda self, *a: geoeffnet.append(self) or None)
+    fenster = thumb.windowHandle()
+
+    def rechtsklick(pos):
+        QTest.mouseClick(fenster, Qt.MouseButton.RightButton, pos=pos)
+        qtbot.wait(10)
+
+    rechtsklick(QPoint(12, 12))                 # leere Karte
+    thumb.set_image(bilddatei)
+    thumb.overlay.reveal()
+    rechtsklick(QPoint(12, 12))                 # Decke
+    rechtsklick(thumb.overlay.button.geometry().center())   # das X
+    assert len(geoeffnet) == 3
+    assert thumb.has_image(), "der Rechtsklick auf das X entfernt nichts"
+
+
+class _Langsam:
+    HOST_ID = "langsam"
+
+    def __init__(self):
+        import threading
+
+        self.los = threading.Event()
+
+    def upload_image(self, path, progress_callback=None):
+        from qt_controls_pyrs.upload import UploadResult
+
+        while not self.los.wait(0.01):
+            progress_callback(0.5)
+        return UploadResult("https://langsam/x.png")
+
+
+def test_neues_bild_bricht_den_alten_upload_wirklich_ab(qtbot, bilddatei):
+    thumb = make(qtbot)
+    thumb.setUploadClient(_Langsam())
+    thumb.set_image(bilddatei)
+    alt = thumb._worker
+    assert thumb.is_uploading()
+
+    with qtbot.assertNotEmitted(thumb.uploaded, wait=100):
+        thumb.clear()
+        assert alt.is_cancelled()
+        # Die Miniatur hat ihn losgelassen; er hält sich, bis er zu Ende ist.
+        qtbot.waitUntil(lambda: alt not in UploadWorker._running, timeout=3000)
+    assert alt.isFinished()
+
+
+def test_signale_eines_abgebrochenen_uploads_kommen_nicht_an(qtbot, bilddatei):
+    thumb = make(qtbot)
+    langsam = _Langsam()
+    thumb.setUploadClient(langsam)
+    thumb.set_image(bilddatei)
+    alt = thumb._worker
+
+    thumb.setUploadClient(_FakeClient("https://neu/x.png"))
+    args = hochgeladen(qtbot, thumb, thumb.reupload)
+    with qtbot.assertNotEmitted(thumb.uploaded, wait=50):
+        alt.finished.emit("https://alt/x.png")      # käme er doch noch …
+    assert args == [2, "https://neu/x.png"]
+    assert thumb.upload_url == "https://neu/x.png"
+    langsam.los.set()
+
+
+def test_unbekannter_hoster_laedt_nicht_zum_aktiven(qtbot, bilddatei):
+    """Bei „Alle Bilder hochladen zu X“ darf eine Miniatur, die X nicht kennt,
+    nicht stattdessen zu ihrem aktiven Hoster hochladen."""
+    thumb = make(qtbot)
+    client = _Hoster("eins", "https://eins/x.png")
+    thumb.setUploadClient(client)
+    hochgeladen(qtbot, thumb, lambda: thumb.set_image(bilddatei))
+
+    assert not thumb.can_upload("gibt-es-nicht")
+    assert not thumb.reupload("gibt-es-nicht")
+    assert thumb.reupload_all("gibt-es-nicht") == 0
+    assert client.pfade == [bilddatei]

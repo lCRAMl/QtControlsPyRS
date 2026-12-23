@@ -71,8 +71,10 @@ Eigenständige Widgets und Helfer, die sich wie ihre Qt-Vorbilder verhalten:
 * :class:`StatusBar` – Statuszeile, die lange Meldungen kurz aufklappt, ohne
   die Fensteraufteilung zu verändern.
 * :class:`ReferenceThumb` – Bild-Miniatur als Karte, deren Rahmen dem Zeiger
-  nachleuchtet; lädt die gewählte Datei zu ImgBB oder imgdb.io hoch
-  (setUploadClient) und zeigt den Fortschritt.
+  nachleuchtet; lädt die gewählte Datei zum aktiven Hoster einer
+  :class:`UploadHosts` hoch (ImgBB, imgdb.io oder ein eigener
+  :class:`UploadClient`) und zeigt den Fortschritt. Rechtsklick: neu
+  hochladen, Hoster wählen, URL kopieren.
 * :class:`PromptEditor` – Eingabefeld, das Abschnittsüberschriften hervorhebt.
 * :func:`flash_taskbar` – lässt den Taskleisten-Eintrag blinken (Windows).
 * ``Compact…`` – dichter gesetzte Fassungen von Knopf, Auswahlfeld,
@@ -121,7 +123,7 @@ from .statusbar import StatusBar
 from .tabs import HaloTabWidget
 from .halotreewidget import HaloTreeWidget
 
-# Der ImgBB-Upload und die Miniatur, die ihn benutzt, werden erst beim ersten
+# Der Upload (ImgBB, imgdb.io) und die Miniatur, die ihn benutzt, werden erst beim ersten
 # Zugriff geladen. Sie ziehen `requests` nach, und das allein kostet beim Start
 # rund 180 ms — mehr als der ganze Rest der Sammlung. Wer sie nicht benutzt,
 # soll das nicht bezahlen. Von außen ändert sich nichts:
@@ -133,9 +135,13 @@ _LAZY = {
     "ImgBBFileNotFoundError": "imgbb",
     "ImgBBNetworkError": "imgbb",
     "ImgBBUploadWorker": "imgbb",
-    "UploadError": "imgbb",
-    "UploadResult": "imgbb",
-    "UploadWorker": "imgbb",
+    "ProgressBody": "upload",
+    "UploadCancelled": "upload",
+    "UploadClient": "upload",
+    "UploadError": "upload",
+    "UploadHosts": "upload",
+    "UploadResult": "upload",
+    "UploadWorker": "upload",
     "ImgDBApiError": "imgdb",
     "ImgDBClient": "imgdb",
     "ImgDBError": "imgdb",
@@ -230,6 +236,7 @@ __all__ = [
     "MONO_FAMILY",
     "NumberField",
     "PromptEditor",
+    "ProgressBody",
     "PromptHighlighter",
     "PulseHaloButton",
     "RaisedButton",
@@ -241,7 +248,10 @@ __all__ = [
     "StatusBar",
     "StatusBarButton",
     "ThumbOverlay",
+    "UploadCancelled",
+    "UploadClient",
     "UploadError",
+    "UploadHosts",
     "UploadResult",
     "UploadWorker",
     "WideResultGrid",

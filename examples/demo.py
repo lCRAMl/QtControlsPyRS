@@ -26,8 +26,9 @@ from qt_controls_pyrs import (
     HaloChart, HaloGroupBox, HaloLineEdit, HaloPromptBox, HaloRadioButton,
     HaloSlider,
     HaloSpinBox,
-    HaloTabWidget, HaloTreeWidget, HeartCheckBox, LineToggle, PromptEditor, PulseHaloButton,
-    RaisedButton, ReferenceThumb, ShineButton, SpreadButton, StatusBar
+    HaloTabWidget, HaloTreeWidget, HeartCheckBox, ImgBBClient, ImgDBClient, LineToggle,
+    PromptEditor, PulseHaloButton, RaisedButton, ReferenceThumb, ShineButton, SpreadButton,
+    StatusBar, UploadHosts
 )
 
 class FolderDropdown(HaloDropdown):
@@ -408,40 +409,51 @@ class Demo(QWidget):
         thumbs.setSpacing(8)
         layout.addLayout(thumbs)
 
-        # Ohne Schlüssel bleibt es bei der Vorschau, hochgeladen wird nichts.
+        # Alle sechs teilen sich eine Hoster-Auswahl: ein Rechtsklick auf eine
+        # stellt alle um. Ohne Schlüssel lädt ImgBB nicht hoch — dann bleibt
+        # es bei der Vorschau, bis man per Rechtsklick imgdb.io wählt, das
+        # ohne Key auskommt (hier mit 1 h Lebensdauer).
         imgbb_api_key = os.environ.get("IMGBB_API_KEY", "")
+        self.upload_hosts = UploadHosts([ImgBBClient(imgbb_api_key), ImgDBClient(ttl_s=3_600)])
+        self.upload_hosts.active_changed.connect(self.thumb_host_changed)
 
-        self.thumb_1 = ReferenceThumb(index=0, imgbb_api_key=imgbb_api_key)
+        self.thumb_1 = ReferenceThumb(index=0, upload_hosts=self.upload_hosts)
+        self.thumb_1.upload_started.connect(self.thumb_upload_started)
         self.thumb_1.uploaded.connect(self.thumb_uploaded)
         self.thumb_1.upload_failed.connect(self.thumb_upload_failed)
         self.thumb_1.cleared.connect(self.thumb_cleared)
         thumbs.addWidget(self.thumb_1)
 
-        self.thumb_2 = ReferenceThumb(index=1, imgbb_api_key=imgbb_api_key)
+        self.thumb_2 = ReferenceThumb(index=1, upload_hosts=self.upload_hosts)
+        self.thumb_2.upload_started.connect(self.thumb_upload_started)
         self.thumb_2.uploaded.connect(self.thumb_uploaded)
         self.thumb_2.upload_failed.connect(self.thumb_upload_failed)
         self.thumb_2.cleared.connect(self.thumb_cleared)
         thumbs.addWidget(self.thumb_2)
 
-        self.thumb_3 = ReferenceThumb(index=2, imgbb_api_key=imgbb_api_key)
+        self.thumb_3 = ReferenceThumb(index=2, upload_hosts=self.upload_hosts)
+        self.thumb_3.upload_started.connect(self.thumb_upload_started)
         self.thumb_3.uploaded.connect(self.thumb_uploaded)
         self.thumb_3.upload_failed.connect(self.thumb_upload_failed)
         self.thumb_3.cleared.connect(self.thumb_cleared)
         thumbs.addWidget(self.thumb_3)
 
-        self.thumb_4 = ReferenceThumb(index=3, imgbb_api_key=imgbb_api_key)
+        self.thumb_4 = ReferenceThumb(index=3, upload_hosts=self.upload_hosts)
+        self.thumb_4.upload_started.connect(self.thumb_upload_started)
         self.thumb_4.uploaded.connect(self.thumb_uploaded)
         self.thumb_4.upload_failed.connect(self.thumb_upload_failed)
         self.thumb_4.cleared.connect(self.thumb_cleared)
         thumbs.addWidget(self.thumb_4)
 
-        self.thumb_5 = ReferenceThumb(index=4, imgbb_api_key=imgbb_api_key)
+        self.thumb_5 = ReferenceThumb(index=4, upload_hosts=self.upload_hosts)
+        self.thumb_5.upload_started.connect(self.thumb_upload_started)
         self.thumb_5.uploaded.connect(self.thumb_uploaded)
         self.thumb_5.upload_failed.connect(self.thumb_upload_failed)
         self.thumb_5.cleared.connect(self.thumb_cleared)
         thumbs.addWidget(self.thumb_5)
 
-        self.thumb_6 = ReferenceThumb(index=5, imgbb_api_key=imgbb_api_key)
+        self.thumb_6 = ReferenceThumb(index=5, upload_hosts=self.upload_hosts)
+        self.thumb_6.upload_started.connect(self.thumb_upload_started)
         self.thumb_6.uploaded.connect(self.thumb_uploaded)
         self.thumb_6.upload_failed.connect(self.thumb_upload_failed)
         self.thumb_6.cleared.connect(self.thumb_cleared)
@@ -568,6 +580,14 @@ class Demo(QWidget):
     # ----------------------------------------------------------------------
     # Handler: ReferenceThumb und HeartCheckBox
     # ----------------------------------------------------------------------
+
+    def thumb_upload_started(self, index: int, host_id: str) -> None:
+        name = self.upload_hosts.client(host_id).HOST_NAME
+        self.status.setText(f"Bild {index + 1} wird zu {name} hochgeladen …")
+
+    def thumb_host_changed(self, host_id: str) -> None:
+        name = self.upload_hosts.client(host_id).HOST_NAME
+        self.status.setText(f"Bilder gehen ab jetzt zu {name}")
 
     def thumb_uploaded(self, index: int, url: str) -> None:
         self.status.setText(f"Bild {index + 1} hochgeladen: {url}")

@@ -1,7 +1,10 @@
+import base64
+from pathlib import Path
+from urllib.parse import parse_qs
+
 import pytest
 import requests
 
-from qt_controls_pyrs import imgbb
 from qt_controls_pyrs.imgbb import ImgBBApiError, ImgBBClient, ImgBBNetworkError
 
 
@@ -28,14 +31,28 @@ class Antwort:
 def test_url_und_zeitlimit_kommen_von_aussen(monkeypatch, bild):
     gesendet = {}
 
-    def post(url, data, timeout):
-        gesendet.update(url=url, timeout=timeout, key=data["key"])
+    def post(url, data, headers, timeout):
+        # Der Rumpf kommt gestreamt; gesendet wird dasselbe Formular wie früher.
+        formular = parse_qs(data.read().decode("ascii"))
+        gesendet.update(url=url, timeout=timeout, key=formular["key"][0],
+                        typ=headers["Content-Type"], bild=base64.b64decode(formular["image"][0]))
         return Antwort(body={"success": True, "data": {"display_url": "https://i.ibb.co/x.png"}})
 
-    monkeypatch.setattr(imgbb.requests, "post", post)
+    monkeypatch.setattr(requests, "post", post)
     client = ImgBBClient("geheim", timeout=75, upload_endpoint="https://example.org/upload")
     assert client.upload_image(bild).display_url == "https://i.ibb.co/x.png"
-    assert gesendet == {"url": "https://example.org/upload", "timeout": 75, "key": "geheim"}
+    assert gesendet.pop("bild") == Path(bild).read_bytes()
+    assert gesendet == {"url": "https://example.org/upload", "timeout": 75, "key": "geheim",
+                        "typ": "application/x-www-form-urlencoded"}
+
+
+def test_formular_ist_wie_urlencode():
+    """Der schnelle Weg maskiert genau wie urlencode — auch Sonderzeichen im Key."""
+    from urllib.parse import urlencode
+
+    bild = base64.b64encode(bytes(range(256)) * 3).decode("ascii")
+    for key in ("abc123", "a+b/c=d&e f"):
+        assert ImgBBClient._form_body(key, bild) == urlencode({"key": key, "image": bild}).encode()
 
 
 def test_voreinstellungen_bleiben():
@@ -59,7 +76,7 @@ def werfe(exc):
      "Verbindungsfehler beim Upload."),
 ])
 def test_netzwerkfehler_sind_ausfuehrlich(monkeypatch, bild, fehler, erste_zeile):
-    monkeypatch.setattr(imgbb.requests, "post", werfe(fehler))
+    monkeypatch.setattr(requests, "post", werfe(fehler))
     client = ImgBBClient("geheim", timeout=45, upload_endpoint="https://example.org/upload")
     with pytest.raises(ImgBBNetworkError) as info:
         client.upload_image(bild)
@@ -78,7 +95,7 @@ def test_netzwerkfehler_sind_ausfuehrlich(monkeypatch, bild, fehler, erste_zeile
 
 def test_http_fehler_mit_status_und_antwort(monkeypatch, bild):
     antwort = Antwort(400, body={"error": {"message": "Invalid API v1 key."}}, reason="Bad Request")
-    monkeypatch.setattr(imgbb.requests, "post", lambda *a, **k: antwort)
+    monkeypatch.setattr(requests, "post", lambda *a, **k: antwort)
     with pytest.raises(ImgBBNetworkError) as info:
         ImgBBClient("k").upload_image(bild)
     zeilen = str(info.value).splitlines()
@@ -87,20 +104,20 @@ def test_http_fehler_mit_status_und_antwort(monkeypatch, bild):
 
 
 def test_antwort_ohne_json(monkeypatch, bild):
-    monkeypatch.setattr(imgbb.requests, "post", lambda *a, **k: Antwort(200, text="<html>Wartung</html>"))
+    monkeypatch.setattr(requests, "post", lambda *a, **k: Antwort(200, text="<html>Wartung</html>"))
     with pytest.raises(ImgBBApiError, match="kein JSON"):
         ImgBBClient("k").upload_image(bild)
 
 
 def test_api_meldet_misserfolg(monkeypatch, bild):
-    monkeypatch.setattr(imgbb.requests, "post", lambda *a, **k: Antwort(200, body={"success": False}))
+    monkeypatch.setattr(requests, "post", lambda *a, **k: Antwort(200, body={"success": False}))
     with pytest.raises(ImgBBApiError, match="success = false"):
         ImgBBClient("k").upload_image(bild)
 
 
 def test_lange_antworten_werden_gekuerzt(monkeypatch, bild):
     antwort = Antwort(500, text="x" * 5000, reason="Internal Server Error")
-    monkeypatch.setattr(imgbb.requests, "post", lambda *a, **k: antwort)
+    monkeypatch.setattr(requests, "post", lambda *a, **k: antwort)
     with pytest.raises(ImgBBNetworkError) as info:
         ImgBBClient("k").upload_image(bild)
     assert len(str(info.value)) < 1200
@@ -109,7 +126,7 @@ def test_lange_antworten_werden_gekuerzt(monkeypatch, bild):
 def test_html_fehlerseite_steht_nicht_in_der_ersten_zeile(monkeypatch, bild):
     """Ein QLabel deutet Tags in der ersten Zeile als Rich Text."""
     antwort = Antwort(503, text="<html><body>Wartung</body></html>", reason="Service Unavailable")
-    monkeypatch.setattr(imgbb.requests, "post", lambda *a, **k: antwort)
+    monkeypatch.setattr(requests, "post", lambda *a, **k: antwort)
     with pytest.raises(ImgBBNetworkError) as info:
         ImgBBClient("k").upload_image(bild)
     zeilen = str(info.value).splitlines()
