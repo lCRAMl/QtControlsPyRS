@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Neu: `ReferenceStrip`, eine waagerecht scrollbare Leiste aus
+  ReferenceThumbs. Zeigt `visible_count` Plätze auf der vollen Breite; sind
+  `EXPAND_AT` (5) belegt, wird sie scrollbar bis zur Zahl aus
+  `set_available()` und schrumpft zurück, wenn wieder weniger belegt sind.
+  Scrollen per Ziehen an einer Miniatur, Mausrad und Klick auf die Schablone
+  am Rand: eine Fläche in Fensterfarbe mit einer Dreieck-Öffnung, durch die
+  man die Miniaturen nur im Lichtkegel des Zeigers sieht (`ARROW_ZONE`, 1.5
+  Miniaturen breit). Nach dem Belegen läuft sie zum nächsten freien Platz mit.
+
 - `ReferenceThumb` mit mehreren Hostern und Rechtsklickmenü. Neu
   `UploadHosts`: die Liste der Hoster und welcher aktiv ist, geteilt von
   mehreren Miniaturen (`upload_hosts=` bzw. `setUploadHosts()`), Signal

@@ -70,6 +70,8 @@ Eigenständige Widgets und Helfer, die sich wie ihre Qt-Vorbilder verhalten:
   aktuellen Eingaben gehört.
 * :class:`StatusBar` – Statuszeile, die lange Meldungen kurz aufklappt, ohne
   die Fensteraufteilung zu verändern.
+* :class:`ReferenceStrip` – waagerecht scrollbare Leiste aus ReferenceThumbs:
+  zeigt eine feste Zahl Plätze und erweitert sich, wenn sie sich füllen.
 * :class:`ReferenceThumb` – Bild-Miniatur als Karte, deren Rahmen dem Zeiger
   nachleuchtet; lädt die gewählte Datei zum aktiven Hoster einer
   :class:`UploadHosts` hoch (ImgBB, imgdb.io oder ein eigener
@@ -149,6 +151,7 @@ _LAZY = {
     "ClickableLabel": "referencethumb",
     "CloseButton": "referencethumb",
     "ReferenceThumb": "referencethumb",
+    "ReferenceStrip": "referencestrip",
     "ThumbOverlay": "referencethumb",
 }
 
@@ -240,6 +243,7 @@ __all__ = [
     "PromptHighlighter",
     "PulseHaloButton",
     "RaisedButton",
+    "ReferenceStrip",
     "ReferenceThumb",
     "ResultGrid",
     "ShineButton",
