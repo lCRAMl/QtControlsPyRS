@@ -60,60 +60,34 @@ def senden(widget, kind, global_pos: QPointF, button) -> None:
 
 def test_sechs_plaetze_auf_der_vollen_breite(qtbot):
     strip = make(qtbot)
-    assert shown(strip) == [0, 1, 2, 3, 4, 5]
     assert [thumb.x() for thumb in strip.thumbs()[:6]] == [0, 108, 216, 324, 432, 540]
-    assert strip.max_offset() == 0
-    assert not strip.is_expanded()
 
 
-def test_vier_bilder_erweitern_noch_nicht(qtbot, bilddatei):
+@pytest.mark.parametrize("hoechstzahl", [1, 3, 6, 10, 16])
+def test_genau_so_viele_plaetze_wie_erlaubt(qtbot, hoechstzahl):
     strip = make(qtbot)
-    fill(strip, bilddatei, 0, 1, 2, 3)
-    assert not strip.is_expanded()
-    assert strip.max_offset() == 0
+    strip.set_available(hoechstzahl)
+    assert shown(strip) == list(range(hoechstzahl))
+    assert strip.is_expanded() == (hoechstzahl > 6)
+    assert strip.max_offset() == max(0, hoechstzahl - 6) * 108
 
 
-def test_fuenf_bilder_irgendwo_erweitern_bis_zur_hoechstzahl(qtbot, bilddatei):
+def test_belegte_ueber_der_hoechstzahl_bleiben_gesperrt_sichtbar(qtbot, bilddatei):
     strip = make(qtbot)
-    fill(strip, bilddatei, 0, 1, 2, 5, 3)       # Platz 5 bleibt frei — es zählt die Anzahl
-    assert strip.is_expanded()
-    assert strip.shown_count() == THUMBS
-    assert strip.max_offset() == (THUMBS - 1) * 108 + 100 - WIDTH
+    fill(strip, bilddatei, 9)
+    strip.set_available(3)
+    assert shown(strip) == [0, 1, 2, 9]
+    assert strip.thumbs()[9].x() == 3 * 108          # rückt an die erlaubten heran
+    assert not strip.thumbs()[9].isEnabled()
+    strip.thumbs()[9].clear()
+    assert shown(strip) == [0, 1, 2]
 
 
-def test_erweitert_nur_bis_zur_hoechstzahl_des_modells(qtbot, bilddatei):
+def test_andere_breite_behaelt_die_linke_miniatur(qtbot):
     strip = make(qtbot)
-    strip.set_available(10)
-    fill(strip, bilddatei, 0, 1, 2, 3, 4)
-    assert strip.shown_count() == 10
-    assert [thumb.isEnabled() for thumb in strip.thumbs()] == [i < 10 for i in range(THUMBS)]
-
-
-def test_kleine_hoechstzahl_bleibt_bei_sechs_plaetzen(qtbot, bilddatei):
-    strip = make(qtbot)
-    strip.set_available(5)                      # z.B. Grok: 5 Referenzbilder
-    fill(strip, bilddatei, 0, 1, 2, 3, 4)
-    assert strip.shown_count() == 6
-    assert strip.max_offset() == 0
-    assert not strip.thumbs()[5].isEnabled()
-
-
-def test_zurueck_auf_sechs_wenn_weniger_belegt(qtbot, bilddatei):
-    strip = make(qtbot)
-    fill(strip, bilddatei, 0, 1, 2, 3, 4)
-    assert strip.is_expanded()
-    strip.thumbs()[4].clear()
-    assert not strip.is_expanded()
-    assert shown(strip) == [0, 1, 2, 3, 4, 5]
-    assert strip.offset == 0
-
-
-def test_bleibt_erweitert_solange_hinter_platz_sechs_ein_bild_liegt(qtbot, bilddatei):
-    strip = make(qtbot)
-    fill(strip, bilddatei, 0, 1, 2, 3, 4, 5, 6)
-    for index in (0, 1, 2, 3):
-        strip.thumbs()[index].clear()
-    assert strip.is_expanded()                   # Platz 7 hat noch ein Bild
+    strip.scroll_to(3 * 108, animated=False)
+    strip.resize(WIDTH + 100, strip.height())
+    assert strip.offset == pytest.approx(3 * 128)
 
 
 # ----------------------------------------------------------------------
@@ -123,8 +97,11 @@ def test_bleibt_erweitert_solange_hinter_platz_sechs_ein_bild_liegt(qtbot, bildd
 def test_laeuft_mit_zum_naechsten_freien_platz(qtbot, bilddatei):
     strip = make(qtbot)
     fill(strip, bilddatei, 0, 1, 2, 3, 4, 5)
-    # Der nächste freie Platz ist der 7. (Index 6): ganz zu sehen, rechts bündig.
-    assert strip.offset == 6 * 108 + 100 - WIDTH
+    # Der nächste freie Platz (Index 6) liegt neben dem rechten Randbereich.
+    assert strip.offset == 3 * 108
+    karte = strip.thumbs()[6]
+    mitte = QPointF(karte.mapTo(strip, QPoint(50, 50)))
+    assert strip._zones.direction_at(mitte) is None
 
 
 def drehen(strip: ReferenceStrip, rastungen: int):
@@ -142,7 +119,6 @@ def drehen(strip: ReferenceStrip, rastungen: int):
 
 def test_mausrad_scrollt_um_eine_miniatur(qtbot, bilddatei):
     strip = make(qtbot)
-    fill(strip, bilddatei, 0, 1, 2, 3, 4)
     drehen(strip, 1)
     assert strip.offset == 108
     drehen(strip, -5)
@@ -152,6 +128,7 @@ def test_mausrad_scrollt_um_eine_miniatur(qtbot, bilddatei):
 def test_ohne_erweiterung_nimmt_die_leiste_das_mausrad_nicht(qtbot):
     # Nicht scrollbar: das Mausrad bleibt für die Elternfenster übrig.
     strip = make(qtbot)
+    strip.set_available(6)
     event = drehen(strip, 1)
     assert not event.isAccepted()
     assert strip.offset == 0
@@ -159,7 +136,6 @@ def test_ohne_erweiterung_nimmt_die_leiste_das_mausrad_nicht(qtbot):
 
 def test_ziehen_an_einer_karte_verschiebt_ohne_dialog(qtbot, bilddatei, monkeypatch):
     strip = make(qtbot)
-    fill(strip, bilddatei, 0, 1, 2, 3, 4)
     dialoge = []
     for thumb in strip.thumbs():
         monkeypatch.setattr(thumb, "load_image_dialog", lambda: dialoge.append(1))
@@ -173,7 +149,7 @@ def test_ziehen_an_einer_karte_verschiebt_ohne_dialog(qtbot, bilddatei, monkeypa
     senden(karte, QEvent.Type.MouseMove, start - QPointF(70, 0), Qt.MouseButton.NoButton)
     senden(karte, QEvent.Type.MouseButtonRelease, start - QPointF(70, 0), Qt.MouseButton.LeftButton)
 
-    assert strip.offset == 70
+    assert strip.offset == 108                    # eingerastet auf ganze Miniaturen
     assert dialoge == []
 
 
@@ -192,9 +168,10 @@ def test_klick_ohne_ziehen_oeffnet_weiter_den_dialog(qtbot, bilddatei, monkeypat
 def test_randbereich_nur_wo_es_weitergeht(qtbot, bilddatei):
     strip = make(qtbot)
     zones = strip._zones
-    assert zones.isHidden()                       # nicht scrollbar: keine Schablone
+    strip.set_available(6)
+    assert zones.isHidden()                       # nicht scrollbar: keine Randbereiche
 
-    fill(strip, bilddatei, 0, 1, 2, 3, 4)
+    strip.set_available(16)
     strip.scroll_to(0, animated=False)
     assert zones.active_directions() == [RIGHT]
     strip.scroll_to(200, animated=False)
@@ -224,46 +201,53 @@ def test_randbereich_ist_einstellbar(qtbot, bilddatei):
     assert strip._zones.zone_rect(RIGHT).left() == 540 - 4          # bis in die Lücke vor Karte 6
 
 
-def test_klick_ins_dreieck_scrollt_bis_ans_ende(qtbot, bilddatei, monkeypatch):
+def test_klick_auf_den_rand_scrollt_zwei_miniaturen(qtbot, monkeypatch):
     strip = make(qtbot)
-    fill(strip, bilddatei, 0, 1, 2, 3, 4)
-    strip.scroll_to(0, animated=False)
     dialoge = []
     for thumb in strip.thumbs():
         monkeypatch.setattr(thumb, "load_image_dialog", lambda: dialoge.append(1))
 
     qtbot.mouseClick(strip._zones, Qt.MouseButton.LeftButton, pos=QPoint(WIDTH - 20, 50))
-    assert strip.offset == strip.max_offset()
+    assert strip.offset == 2 * 108
+    qtbot.mouseClick(strip._zones, Qt.MouseButton.LeftButton, pos=QPoint(WIDTH - 20, 50))
+    assert strip.offset == 4 * 108
+    qtbot.mouseClick(strip._zones, Qt.MouseButton.LeftButton, pos=QPoint(20, 50))
+    assert strip.offset == 2 * 108
     assert dialoge == []                          # die Karte darunter bekam den Klick nicht
 
-    qtbot.mouseClick(strip._zones, Qt.MouseButton.LeftButton, pos=QPoint(20, 50))
-    assert strip.offset == 0
 
-
-def test_schablone_dunkel_ohne_licht_offen_im_lichtkegel(qtbot, bilddatei):
+def test_schnelle_klicks_waehrend_der_animation_zaehlen_alle(qtbot):
     strip = make(qtbot)
-    fill(strip, bilddatei, 0, 1, 2, 3, 4, 5)      # Karte 6 hat ein (blaues) Bild
-    strip.scroll_to(0, animated=False)
+    strip.SCROLL_MS = 300
+    strip.scroll_by(2)
+    strip.scroll_by(2)
+    qtbot.waitUntil(lambda: strip.offset == 4 * 108, timeout=2000)
+
+
+def test_ohne_maus_ist_alles_unverdeckt_mit_maus_nur_ihr_rand_dunkel(qtbot, bilddatei):
+    strip = make(qtbot)
+    fill(strip, bilddatei, *range(THUMBS))
+    strip.scroll_to(2 * 108, animated=False)
     zones = strip._zones
+    zones.clear_pointer()
+    qtbot.waitUntil(lambda: zones.shade(LEFT) == zones.shade(RIGHT) == 0.0)
     window = strip.palette().color(QPalette.ColorRole.Window)
 
-    def pixel(x, y):
-        return QColor(strip.grab().toImage().pixel(x, y))
+    zones.hide()
+    ohne_rand = strip.grab().toImage()
+    zones.show()
+    assert strip.grab().toImage() == ohne_rand    # in Ruhe verdeckt der Rand nichts
 
-    # Ohne Licht: im Dreieck nur Fensterfarbe, die Karte darunter verdeckt
-    zones._light = 0.0
-    zones.update()
-    assert pixel(WIDTH - 40, 50) == window
+    zones.set_pointer(QPointF(strip.mapToGlobal(QPoint(WIDTH - 40, 50))))
+    qtbot.waitUntil(lambda: zones.shade(RIGHT) == 1.0)
+    assert zones.shade(LEFT) == 0.0
+    bild = strip.grab().toImage()
+    assert QColor(bild.pixel(WIDTH - 40, 5)) == window              # neben dem Dreieck
+    assert bild.pixel(WIDTH - 60, 50) == ohne_rand.pixel(WIDTH - 60, 50)   # im Dreieck
+    assert bild.pixel(40, 5) == ohne_rand.pixel(40, 5)              # anderer Rand
 
-    # Licht genau dort: im Dreieck sieht man die Karte (blaues Bild)
-    zones._light_pos = QPointF(WIDTH - 40, 50)
-    zones._light = 1.0
-    zones.update()
-    offen = pixel(WIDTH - 40, 50)
-    assert offen != window and offen.blue() > offen.red()
-
-    # Außerhalb des Dreiecks bleibt es hart zu, auch im Licht
-    assert pixel(WIDTH - 40, 5) == window
+    zones.set_pointer(QPointF(strip.mapToGlobal(QPoint(300, 50))))  # Mitte
+    qtbot.waitUntil(lambda: zones.shade(RIGHT) == 0.0)
 
 
 def test_zeichnen_ohne_fehler(qtbot, bilddatei, paint):
@@ -271,7 +255,8 @@ def test_zeichnen_ohne_fehler(qtbot, bilddatei, paint):
     paint(strip)
     fill(strip, bilddatei, 0, 1, 2, 3, 4)
     strip.scroll_to(300, animated=False)
-    strip._zones.set_light(QPointF(strip.mapToGlobal(QPoint(600, 40))))
+    strip._zones.set_pointer(QPointF(strip.mapToGlobal(QPoint(600, 40))))
+    strip._zones._shade[RIGHT] = 0.5
     paint(strip)
 
 

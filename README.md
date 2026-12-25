@@ -32,7 +32,7 @@ Bedienelemente für PyQt6, die sich nach außen wie ihre Qt-Vorbilder verhalten.
 | `StaleBanner` | — | Band über einer Anzeige, die nicht mehr zu den aktuellen Eingaben gehört |
 | `StatusBar` | `QLabel` in einer Statuszeile | Klappt lange Meldungen kurz auf, ohne das Fenster zu verschieben; Warnungen und Fehler farbig, mit Knopf für Einzelheiten |
 | `ReferenceThumb` | — | Bild-Miniatur als Karte, deren Rahmen dem Mauszeiger nachleuchtet; lädt die Datei zum gewählten Hoster hoch (ImgBB, imgdb.io oder ein eigener) und zeigt den Fortschritt; Rechtsklick lädt neu hoch |
-| `ReferenceStrip` | — | Waagerecht scrollbare Leiste aus ReferenceThumbs: zeigt eine feste Zahl Plätze und erweitert sich, wenn sie sich füllen; Ziehen, Mausrad, und am Rand eine Schablone mit Dreieck, durch die der Lichtkegel fällt |
+| `ReferenceStrip` | — | Waagerecht scrollbare Leiste aus ReferenceThumbs: so viele Plätze, wie erlaubt sind; Ziehen, Mausrad, und am Rand unter der Maus ein Dreieck zum Weiterklicken |
 | `PromptEditor` | `QTextEdit` | Hebt Abschnittsüberschriften im Text hervor |
 | `flash_taskbar()` | — | Lässt den Taskleisten-Eintrag blinken (Windows) |
 
@@ -1476,27 +1476,23 @@ Die Leiste ordnet die Miniaturen nur an und scrollt; erzeugt und verbunden
 werden sie vom Programm. Die sichtbaren Plätze füllen die Breite: die erste
 Miniatur bündig links, die letzte bündig rechts, dazwischen gleiche Lücken.
 
-**Erweitern:** Sind `EXPAND_AT` Miniaturen belegt (Voreinstellung 5, egal auf
-welchen Plätzen), kommen Plätze bis zur Zahl aus `set_available()` dazu, und
-die Leiste wird scrollbar. Wird wieder weniger belegt und liegt hinter dem
-letzten sichtbaren Platz kein Bild mehr, schrumpft sie zurück. Plätze hinter
-`set_available()` sind gesperrt, behalten aber ihr Bild. Nach dem Belegen eines
-Platzes läuft die Leiste mit, bis der nächste freie Platz zu sehen ist.
+**Plätze:** Es gibt so viele, wie `set_available()` erlaubt (ohne Angabe alle).
+Sind es mehr als `VISIBLE_COUNT`, ist die Leiste scrollbar. Leere Plätze über der
+Höchstzahl verschwinden; belegte bleiben gesperrt mit ihrem Bild stehen und
+rücken an die erlaubten heran. Nach dem Belegen eines Platzes läuft die Leiste
+mit, bis der nächste freie Platz neben den Rändern liegt und anklickbar ist.
 
 **Bedienen:** Eine Miniatur anklicken und ziehen verschiebt die Leiste (ab ein
-paar Pixeln zählt es als Ziehen, dann öffnet sich kein Dateidialog). Das
-Mausrad scrollt um je eine Miniatur.
+paar Pixeln zählt es als Ziehen, dann öffnet sich kein Dateidialog); beim
+Loslassen rastet sie auf ganze Miniaturen ein. Das Mausrad scrollt um je eine.
 
-**Schablone am Rand:** Kann man in eine Richtung weiterscrollen, liegt dort
-eine Fläche in Fensterfarbe über den Miniaturen, `ARROW_ZONE` Miniaturen breit
-(Voreinstellung 1.5: vom äußeren Rand bis zur Mitte der vorletzten). Sie hat
-eine Dreieck-Öffnung mit der Spitze am äußeren Rand. Durch die Öffnung sieht
-man die Miniaturen darunter, aber nur, so weit der Lichtkegel des Mauszeigers
-reicht (so weit wie der innere Schein der Karten); ohne Zeiger in der Nähe
-bleibt der Bereich dunkel. Ein Klick in den Bereich scrollt weich bis ans Ende;
-dann verschwindet die Schablone, und die Miniatur darunter ist wieder klickbar.
+**Rand mit Dreieck:** In Ruhe sind alle Miniaturen samt Rahmen unverdeckt. Steht
+die Maus über einem Rand, in den es weitergeht (`ARROW_ZONE` Miniaturen breit,
+Voreinstellung 1.5: bis zur Mitte der vorletzten), dunkelt dieser weich zur
+Fensterfarbe ab, bis auf ein Dreieck mit der Spitze nach außen. Ein Klick scrollt
+um `CLICK_STEP` Miniaturen (2) weiter.
 
-Einstellbar: `VISIBLE_COUNT` (oder `visible_count=`), `EXPAND_AT`,
+Einstellbar: `VISIBLE_COUNT` (oder `visible_count=`), `CLICK_STEP`,
 `ARROW_ZONE`, `SCROLL_MS`.
 
 ## PromptEditor
