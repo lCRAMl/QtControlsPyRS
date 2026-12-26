@@ -373,6 +373,8 @@ class HaloPromptBox(QWidget):
     bleibt dasselbe Textfeld, der Text steht also ohne Weiteres auch klein da.
     Eingefahren zeigen die Pfeile nach außen, ausgefahren nach innen.
 
+    Eingefahren fährt auch ein Doppelklick ins Feld es aus.
+
     Ein- und ausgefahren hat die Schrift je eine eigene Größe. Alt oder Strg
     mit dem Mausrad ändert die des gerade gezeigten Zustands, Strg+0 stellt sie
     auf den Standard zurück; `font_size_changed` meldet es zum Speichern.
@@ -799,6 +801,12 @@ class HaloPromptBox(QWidget):
         super().leaveEvent(event)
         self._update_bright()
 
+    def mouseDoubleClickEvent(self, event) -> None:
+        # Der Streifen zwischen Rahmen und Text zählt mit zum Feld.
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.expand()
+        event.accept()
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._place_children()
@@ -827,6 +835,13 @@ class HaloPromptBox(QWidget):
                 self._zoom(event)
                 event.accept()
                 return True         # vergrößern statt scrollen
+            if (event.type() == QEvent.Type.MouseButtonDblClick
+                    and event.button() == Qt.MouseButton.LeftButton
+                    and not self._is_expanded):
+                # Die Schreibmarke steht schon vom ersten Klick an der Stelle.
+                # Ausgefahren markiert der Doppelklick wie gewohnt ein Wort.
+                self.expand()
+                return True
             return False
 
         if watched is self.search.field:

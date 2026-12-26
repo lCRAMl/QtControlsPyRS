@@ -17,11 +17,12 @@
 #   - eine Miniatur anklicken und ziehen verschiebt die Leiste; beim Loslassen
 #     rastet sie auf die nächste ganze Miniatur ein
 #   - das Mausrad scrollt um je eine Miniatur
-#   - steht die Maus über einem Rand, in den es weitergeht, dunkelt dieser weich
-#     zur Fensterfarbe ab, bis auf ein Dreieck in Scrollrichtung. Ein Klick
-#     scrollt um CLICK_STEP Miniaturen weiter.
-#   - nach dem Belegen eines Platzes läuft die Leiste mit, bis der nächste
-#     freie Platz neben den Rändern liegt und anklickbar ist.
+#   - über einem Rand, in den es weitergeht, liegt ein Dreieck in Scrollrichtung
+#     mit demselben Rahmen wie die Miniaturen: in Ruhe blass, in der Nähe der
+#     Maus vom Lichtkegel erhellt. Die Miniaturen darunter bleiben ganz zu
+#     sehen. Ein Klick in den Bereich scrollt um CLICK_STEP Miniaturen weiter.
+#   - nach dem Belegen oder Tauschen läuft die Leiste mit, bis genau diese
+#     Miniatur neben den Rändern liegt. Liegt sie schon dort, bleibt sie stehen.
 #
 # Gebaut ohne QScrollArea: die Miniaturen liegen auf einer inneren Fläche
 # (_content), die einfach um `offset` Pixel nach links verschoben wird.
@@ -33,10 +34,12 @@ import math
 from PyQt6.QtCore import (
     QEasingCurve, QEvent, QObject, QPointF, QRectF, QSize, Qt, QVariantAnimation, pyqtProperty,
 )
-from PyQt6.QtGui import QCursor, QPainter, QPainterPath, QPalette, QPolygonF, QRegion
+from PyQt6.QtGui import (
+    QBrush, QCursor, QPainter, QPalette, QPen, QPolygonF, QRadialGradient, QRegion,
+)
 from PyQt6.QtWidgets import QApplication, QSizePolicy, QWidget
 
-from .referencethumb import ReferenceThumb
+from .referencethumb import ReferenceThumb, _faded
 
 LEFT = -1       # Richtung zum Anfang
 RIGHT = 1       # Richtung zum Ende
@@ -97,7 +100,7 @@ class ReferenceStrip(QWidget):
         thumb.setParent(self._content)
         thumb.image_selected.connect(self._on_thumb_filled)
         thumb.cleared.connect(self._on_thumb_cleared)
-        # Ziehen und Abdunkeln: Mausbewegungen über der Karte und ihrer Decke
+        # Ziehen und Lichtkegel: Mausbewegungen über der Karte und ihrer Decke
         thumb.installEventFilter(self)
         thumb.overlay.installEventFilter(self)
         self._thumbs.append(thumb)
@@ -253,26 +256,18 @@ class ReferenceStrip(QWidget):
             self._laid_out_pitch = pitch
         self.offset = offset                # in die neuen Grenzen holen
 
-    def _next_free_index(self) -> int | None:
-        for index in self._order:
-            thumb = self._thumbs[index]
-            if thumb.isEnabled() and not thumb.has_image():
-                return index
-        return None
-
     def _on_thumb_filled(self, index: int, path: str) -> None:
         self._update_layout()
-        # Mitlaufen: der nächste freie Platz soll zu sehen sein.
-        next_free = self._next_free_index()
-        if next_free is not None and self.max_offset() > 0:
-            self.ensure_visible(next_free)
+        # Zum gerade belegten Platz, nicht zum nächsten freien: sonst spränge die
+        # Leiste ans Ende, wenn vorne ein Bild getauscht wird.
+        self.ensure_visible(index)
 
     def _on_thumb_cleared(self, index: int) -> None:
         self._scroll_anim.stop()
         self._update_layout()
 
     # ==============================
-    # Maus: Ziehen, Mausrad, Abdunkeln
+    # Maus: Ziehen, Mausrad, Lichtkegel
     # ==============================
 
     def _begin_press(self, global_x: float) -> None:
@@ -310,7 +305,8 @@ class ReferenceStrip(QWidget):
             return
         cursor = QCursor.pos()
         if self.rect().contains(self.mapFromGlobal(cursor)):
-            self._thumbs[0].pointer_moved(QPointF(cursor))
+            if self._zones.direction_at(QPointF(self.mapFromGlobal(cursor))) is None:
+                self._thumbs[0].pointer_moved(QPointF(cursor))
             self._track_pointer(QPointF(cursor))
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
@@ -359,10 +355,13 @@ class _ArrowZones(QWidget):
 
     Liegt über der ganzen Leiste, fängt aber nur in den Randbereichen Maus-
     ereignisse ab (setMask): überall sonst gehen sie an die Miniaturen.
-    In Ruhe ist nichts davon zu sehen. Steht die Maus über einem Randbereich,
-    blendet dort Fensterfarbe ein und lässt nur ein Dreieck in Scrollrichtung
-    frei, in dem man die Miniaturen weiter sieht.
+    Zu sehen ist je Rand ein Dreieck in Scrollrichtung, gezeichnet wie der
+    Rahmen einer Miniatur: in Ruhe blass, unter dem Lichtkegel hell. Steht die
+    Maus in einem Randbereich, leuchtet nur das Dreieck, nicht die Miniaturen.
     """
+
+    BACKING_WIDTH = 3.0     # dunkler Saum unter dem Rahmen, damit er auch auf
+    BACKING_ALPHA = 0.55    # hellen Bildern zu sehen ist
 
     def __init__(self, strip: ReferenceStrip) -> None:
         super().__init__(strip)
@@ -370,16 +369,12 @@ class _ArrowZones(QWidget):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.hide()
 
-        self._hovered: int | None = None        # Rand unter der Maus
-        # Wie weit jeder Rand abgedunkelt ist: 0 = gar nicht, 1 = ganz
-        self._shade = {LEFT: 0.0, RIGHT: 0.0}
-        self._shade_anims: dict[int, QVariantAnimation] = {}
-        for direction, on_step in ((LEFT, self._on_left_step), (RIGHT, self._on_right_step)):
-            anim = QVariantAnimation(self)      # wie _scroll_anim: ohne Zyklus
-            anim.setDuration(ReferenceThumb.GLOW_MS)
-            anim.setEasingCurve(QEasingCurve.Type.InOutQuad)
-            anim.valueChanged.connect(on_step)
-            self._shade_anims[direction] = anim
+        self._light_pos = QPointF()     # Zeiger, in eigenen Koordinaten
+        self._light = 0.0               # 0 = Ruhe, 1 = Licht an
+        self._light_anim = QVariantAnimation(self)      # wie _scroll_anim: ohne Zyklus
+        self._light_anim.setDuration(ReferenceThumb.GLOW_MS)
+        self._light_anim.setEasingCurve(QEasingCurve.Type.InOutQuad)
+        self._light_anim.valueChanged.connect(self._on_light_step)
 
     @property
     def _strip(self) -> ReferenceStrip:
@@ -413,7 +408,7 @@ class _ArrowZones(QWidget):
         return [d for d in (LEFT, RIGHT) if self._strip.can_scroll(d)]
 
     def triangle(self, direction: int) -> QPolygonF:
-        """Spitze am äußeren Rand, mittig; Grundseite innen, über die ganze Höhe."""
+        """Spitze am äußeren Rand, mittig; Grundseite innen, über die Kartenhöhe."""
         zone = self.zone_rect(direction)
         card_height = float(self._strip._thumbs[0].THUMB_SIZE) if self._strip._thumbs else zone.height()
         if direction == RIGHT:
@@ -423,7 +418,7 @@ class _ArrowZones(QWidget):
         return QPolygonF([
             QPointF(base_x, 0.0),
             QPointF(tip_x, card_height / 2),
-            QPointF(base_x, zone.height()),
+            QPointF(base_x, card_height),
         ])
 
     def direction_at(self, pos: QPointF) -> int | None:
@@ -434,12 +429,6 @@ class _ArrowZones(QWidget):
 
     def update_zones(self) -> None:
         directions = self.active_directions()
-        for direction in (LEFT, RIGHT):
-            if direction not in directions:         # hier geht es nicht weiter
-                self._shade_anims[direction].stop()
-                self._shade[direction] = 0.0
-                if self._hovered == direction:
-                    self._hovered = None
         if not directions:
             self.hide()
             return
@@ -452,46 +441,44 @@ class _ArrowZones(QWidget):
         self.update()
 
     # ==============================
-    # Abdunkeln
+    # Lichtkegel
     # ==============================
 
-    def shade(self, direction: int) -> float:
-        return self._shade[direction]
+    def light(self) -> float:
+        return self._light
 
-    def _on_left_step(self, value) -> None:
-        self._shade[LEFT] = float(value)
-        self.update()
-
-    def _on_right_step(self, value) -> None:
-        self._shade[RIGHT] = float(value)
+    def _on_light_step(self, value) -> None:
+        self._light = float(value)
         self.update()
 
     def set_pointer(self, global_pos: QPointF) -> None:
-        """Nur der Rand unter der Maus dunkelt ab."""
-        self._set_hovered(self.direction_at(self.mapFromGlobal(global_pos)))
+        """Das Licht folgt der Maus, wo auch immer sie über der Leiste steht."""
+        self._light_pos = self.mapFromGlobal(global_pos)
+        self._fade_light(1.0)
+        self.update()
 
     def clear_pointer(self) -> None:
-        self._set_hovered(None)
+        self._fade_light(0.0)
 
-    def _set_hovered(self, hovered: int | None) -> None:
-        if hovered == self._hovered:
+    def _fade_light(self, target: float) -> None:
+        running = self._light_anim.state() == QVariantAnimation.State.Running
+        if (self._light_anim.endValue() if running else self._light) == target:
             return
-        self._hovered = hovered
-        for direction, anim in self._shade_anims.items():
-            target = 1.0 if direction == hovered else 0.0
-            anim.stop()
-            if self._shade[direction] != target:
-                anim.setStartValue(self._shade[direction])
-                anim.setEndValue(target)
-                anim.start()
+        self._light_anim.stop()
+        self._light_anim.setStartValue(self._light)
+        self._light_anim.setEndValue(target)
+        self._light_anim.start()
 
     # ==============================
     # Maus
     # ==============================
 
-    def leaveEvent(self, event) -> None:
-        super().leaveEvent(event)
-        self.clear_pointer()
+    def enterEvent(self, event) -> None:
+        super().enterEvent(event)
+        # Ab hier leuchtet nur noch das Dreieck. Die Karte darunter merkt das
+        # nicht selbst: der Zeiger steht ja weiter über ihr.
+        for thumb in self._strip._thumbs:
+            thumb.release_pointer()
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -500,9 +487,6 @@ class _ArrowZones(QWidget):
 
     def mouseMoveEvent(self, event) -> None:
         self._strip._track_pointer(event.globalPosition())
-        # Die Karten unter dem Randbereich sollen mitleuchten.
-        if self._strip._thumbs:
-            self._strip._thumbs[0].pointer_moved(event.globalPosition())
         if event.buttons() & Qt.MouseButton.LeftButton:
             self._strip._drag_to(event.globalPosition().x())
         event.accept()
@@ -519,18 +503,52 @@ class _ArrowZones(QWidget):
     # Darstellung
     # ==============================
 
+    def _spotlight(self, thumb: ReferenceThumb, reach: float, alpha: float) -> QBrush:
+        """Derselbe Schein wie auf den Karten, um den Zeiger herum."""
+        radius = max(thumb.THUMB_SIZE * thumb.GLOW_SPREAD * reach, 1.0)
+        gradient = QRadialGradient(self._light_pos, radius)
+        gradient.setColorAt(0.0, _faded(thumb.glow_color(), alpha))
+        gradient.setColorAt(1.0, _faded(thumb.glow_color(), 0.0))
+        return QBrush(gradient)
+
+    def _outline_of(self, direction: int) -> QPolygonF:
+        """Das Dreieck, so weit eingerückt, dass der Strich ganz hineinpasst."""
+        top, tip, bottom = self.triangle(direction)
+        return QPolygonF([
+            QPointF(top.x() - direction * -0.5, top.y() + 0.5),
+            QPointF(tip.x() - direction * 2.0, tip.y()),
+            QPointF(bottom.x() - direction * -0.5, bottom.y() - 0.5),
+        ])
+
     def paintEvent(self, event) -> None:
+        if not self._strip._thumbs:
+            return
+        # Farben und Werte kommen von der Karte: stellt das Programm sie dort
+        # um, sieht das Dreieck weiter genauso aus.
+        thumb = self._strip._thumbs[0]
+        palette = self.palette()
+        ink = palette.color(QPalette.ColorGroup.Normal, QPalette.ColorRole.WindowText)
+        base = palette.color(QPalette.ColorRole.Base)
+
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        plate = self.palette().color(QPalette.ColorRole.Window)
         for direction in self.active_directions():
-            if self._shade[direction] <= 0.0:
-                continue
-            # Rechteck und Dreieck in einem Pfad: OddEven spart das Dreieck aus.
-            path = QPainterPath()
-            path.addRect(self.zone_rect(direction))
-            path.addPolygon(self.triangle(direction))
-            path.closeSubpath()
-            plate.setAlphaF(self._shade[direction])
-            painter.fillPath(path, plate)
+            shape = self._outline_of(direction)
+            if self._light > 0.0:
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(self._spotlight(
+                    thumb, thumb.INNER_REACH, thumb.INNER_ALPHA * self._light))
+                painter.drawPolygon(shape)
+
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            pens = [
+                QPen(_faded(base, self.BACKING_ALPHA), self.BACKING_WIDTH),
+                QPen(_faded(ink, thumb.RIM_ALPHA), 1.0),
+            ]
+            if self._light > 0.0:
+                pens.append(QPen(self._spotlight(thumb, thumb.GLOW_REACH, self._light), 1.0))
+            for pen in pens:
+                pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
+                painter.setPen(pen)
+                painter.drawPolygon(shape)
         painter.end()

@@ -32,7 +32,7 @@ Bedienelemente für PyQt6, die sich nach außen wie ihre Qt-Vorbilder verhalten.
 | `StaleBanner` | — | Band über einer Anzeige, die nicht mehr zu den aktuellen Eingaben gehört |
 | `StatusBar` | `QLabel` in einer Statuszeile | Klappt lange Meldungen kurz auf, ohne das Fenster zu verschieben; Warnungen und Fehler farbig, mit Knopf für Einzelheiten |
 | `ReferenceThumb` | — | Bild-Miniatur als Karte, deren Rahmen dem Mauszeiger nachleuchtet; lädt die Datei zum gewählten Hoster hoch (ImgBB, imgdb.io oder ein eigener) und zeigt den Fortschritt; Rechtsklick lädt neu hoch |
-| `ReferenceStrip` | — | Waagerecht scrollbare Leiste aus ReferenceThumbs: so viele Plätze, wie erlaubt sind; Ziehen, Mausrad, und am Rand unter der Maus ein Dreieck zum Weiterklicken |
+| `ReferenceStrip` | — | Waagerecht scrollbare Leiste aus ReferenceThumbs: so viele Plätze, wie erlaubt sind; Ziehen, Mausrad, und am Rand ein Dreieck zum Weiterklicken |
 | `PromptEditor` | `QTextEdit` | Hebt Abschnittsüberschriften im Text hervor |
 | `flash_taskbar()` | — | Lässt den Taskleisten-Eintrag blinken (Windows) |
 
@@ -675,7 +675,8 @@ und glimmt innen auf. Oben und unten im Feld liegt je eine dünne Leiste mit
 einem Pfeil in der Mitte; die ganze Leiste ist die Klickfläche und wird unter
 der Maus hell. Ein Klick fährt das Feld aus und legt es über das, was darunter
 liegt, nach unten oder über das ganze Fenster — dabei drehen sich beide Pfeile um: eingefahren zeigen sie
-nach außen, ausgefahren nach innen. Ein zweiter Klick oder Escape fährt es
+nach außen, ausgefahren nach innen. Auch ein Doppelklick ins eingefahrene Feld
+fährt es aus. Ein zweiter Klick auf eine Leiste oder Escape fährt es
 wieder ein, in 300 ms (`GROW_MS`). `BOTTOM_BAR = False` lässt die untere Leiste
 weg.
 
@@ -1515,18 +1516,19 @@ die Leiste dafür zu schmal, sind weniger zu sehen; sie überlappen nie (`MIN_GA
 **Plätze:** Es gibt so viele, wie `set_available()` erlaubt (ohne Angabe alle).
 Sind es mehr als `VISIBLE_COUNT`, ist die Leiste scrollbar. Leere Plätze über der
 Höchstzahl verschwinden; belegte bleiben gesperrt mit ihrem Bild stehen und
-rücken an die erlaubten heran. Nach dem Belegen eines Platzes läuft die Leiste
-mit, bis der nächste freie Platz neben den Rändern liegt und anklickbar ist.
+rücken an die erlaubten heran. Nach dem Belegen oder Tauschen eines Bildes
+läuft die Leiste mit, bis genau diese Miniatur neben den Rändern liegt.
 
 **Bedienen:** Eine Miniatur anklicken und ziehen verschiebt die Leiste (ab ein
 paar Pixeln zählt es als Ziehen, dann öffnet sich kein Dateidialog); beim
 Loslassen rastet sie auf ganze Miniaturen ein. Das Mausrad scrollt um je eine.
 
-**Rand mit Dreieck:** In Ruhe sind alle Miniaturen samt Rahmen unverdeckt. Steht
-die Maus über einem Rand, in den es weitergeht (`ARROW_ZONE` Miniaturen breit,
-Voreinstellung 1.5: bis zur Mitte der vorletzten), dunkelt dieser weich zur
-Fensterfarbe ab, bis auf ein Dreieck mit der Spitze nach außen. Ein Klick scrollt
-um `CLICK_STEP` Miniaturen (2) weiter.
+**Rand mit Dreieck:** Über jedem Rand, in den es weitergeht (`ARROW_ZONE`
+Miniaturen breit, Voreinstellung 1.5: bis zur Mitte der vorletzten), liegt ein
+Dreieck mit der Spitze nach außen. Es hat denselben Rahmen wie die Miniaturen:
+in Ruhe blass, in der Nähe der Maus vom Lichtkegel erhellt. Die Miniaturen
+darunter bleiben ganz zu sehen; steht die Maus im Randbereich, leuchtet nur das
+Dreieck. Ein Klick scrollt um `CLICK_STEP` Miniaturen (2) weiter.
 
 Einstellbar: `VISIBLE_COUNT` (oder `visible_count=`), `CLICK_STEP`,
 `ARROW_ZONE`, `SCROLL_MS`.

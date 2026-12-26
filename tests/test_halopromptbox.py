@@ -511,3 +511,31 @@ def test_suche_scrollt_zum_treffer(qtbot):
     prompt.open_search()
     prompt.search.field.setText("Zeile 150")
     assert prompt.text.viewport().rect().contains(prompt.text.cursorRect().center())
+
+
+# ----------------------------------------------------------------------
+# Doppelklick
+# ----------------------------------------------------------------------
+
+def test_doppelklick_faehrt_aus_ohne_etwas_zu_markieren(qtbot):
+    host = make(qtbot)
+    prompt = host.prompt
+    prompt.setPlainText("Leuchtturm im Nebel")
+    flaeche = prompt.text.viewport()
+    qtbot.mouseClick(flaeche, Qt.MouseButton.LeftButton, pos=QPoint(20, 10))
+    assert not prompt.is_expanded()
+    qtbot.mouseDClick(flaeche, Qt.MouseButton.LeftButton, pos=QPoint(20, 10))
+    assert prompt.is_expanded()
+    assert not prompt.text.textCursor().hasSelection()
+
+    # Ausgefahren markiert der Doppelklick ein Wort und fährt nicht ein.
+    fertig(qtbot, prompt, True)
+    qtbot.mouseDClick(flaeche, Qt.MouseButton.LeftButton, pos=QPoint(20, 10))
+    assert prompt.is_expanded()
+    assert prompt.text.textCursor().selectedText() == "Leuchtturm"
+
+
+def test_doppelklick_nur_mit_links(qtbot):
+    host = make(qtbot)
+    qtbot.mouseDClick(host.prompt.text.viewport(), Qt.MouseButton.RightButton)
+    assert not host.prompt.is_expanded()

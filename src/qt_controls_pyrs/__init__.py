@@ -71,7 +71,7 @@ Eigenständige Widgets und Helfer, die sich wie ihre Qt-Vorbilder verhalten:
 * :class:`StatusBar` – Statuszeile, die lange Meldungen kurz aufklappt, ohne
   die Fensteraufteilung zu verändern.
 * :class:`ReferenceStrip` – waagerecht scrollbare Leiste aus ReferenceThumbs:
-  so viele Plätze, wie erlaubt sind; am Rand unter der Maus geht es weiter.
+  so viele Plätze, wie erlaubt sind; ein Dreieck am Rand führt weiter.
 * :class:`ReferenceThumb` – Bild-Miniatur als Karte, deren Rahmen dem Zeiger
   nachleuchtet; lädt die gewählte Datei zum aktiven Hoster einer
   :class:`UploadHosts` hoch (ImgBB, imgdb.io oder ein eigener

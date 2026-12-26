@@ -4,6 +4,7 @@
 
 - `ReferenceStrip`: In einer schmalen Leiste überlappten die Miniaturen; jetzt
   sind weniger auf einmal zu sehen.
+- `HaloPromptBox`: Ein Doppelklick ins eingefahrene Feld fährt es aus.
 - `HaloPromptBox`: `set_expand_over(widget)` fährt das Feld über ein ganzes
   Fenster aus statt nur nach unten. Ein- und ausgefahren hat die Schrift je
   eine eigene Größe und wächst beim Ausfahren mit (`LARGE_FONT_PT`, 16); Alt
@@ -17,9 +18,9 @@
   ReferenceThumbs. Hat so viele Plätze, wie `set_available()` erlaubt, und zeigt
   davon `visible_count` auf der vollen Breite. Scrollen per Ziehen (rastet auf
   ganze Miniaturen ein), Mausrad und Klick auf den Rand (`CLICK_STEP`, 2
-  Miniaturen). Nur der Rand unter der Maus dunkelt ab, bis auf ein Dreieck in
-  Scrollrichtung (`ARROW_ZONE`, 1.5 Miniaturen breit). Nach dem Belegen läuft
-  sie zum nächsten freien Platz mit.
+  Miniaturen). Am Rand liegt ein Dreieck in Scrollrichtung mit dem Rahmen
+  der Miniaturen, in Ruhe blass (`ARROW_ZONE`, 1.5 Miniaturen breit). Nach dem Belegen oder
+  Tauschen läuft sie zu genau dieser Miniatur.
 
 - `ReferenceThumb` mit mehreren Hostern und Rechtsklickmenü. Neu
   `UploadHosts`: die Liste der Hoster und welcher aktiv ist, geteilt von

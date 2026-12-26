@@ -1,7 +1,7 @@
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
-from PyQt6.QtGui import QColor, QImage, QPalette
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtGui import QColor, QEnterEvent, QImage
+from PyQt6.QtWidgets import QApplication, QWidget
 
 from qt_controls_pyrs import ReferenceStrip, ReferenceThumb
 from qt_controls_pyrs.referencestrip import LEFT, RIGHT
@@ -117,14 +117,27 @@ def test_andere_breite_behaelt_die_linke_miniatur(qtbot):
 # Scrollen
 # ----------------------------------------------------------------------
 
-def test_laeuft_mit_zum_naechsten_freien_platz(qtbot, bilddatei):
+def test_laeuft_beim_belegen_mit(qtbot, bilddatei):
     strip = make(qtbot)
     fill(strip, bilddatei, 0, 1, 2, 3, 4, 5)
-    # Der nächste freie Platz (Index 6) liegt neben dem rechten Randbereich.
-    assert strip.offset == 3 * 108
-    karte = strip.thumbs()[6]
-    mitte = QPointF(karte.mapTo(strip, QPoint(50, 50)))
+    # Das zuletzt belegte (Index 5) liegt neben dem rechten Randbereich, der
+    # nächste freie Platz ist gleich daneben zu sehen.
+    assert strip.offset == 2 * 108
+    mitte = QPointF(strip.thumbs()[5].mapTo(strip, QPoint(50, 50)))
     assert strip._zones.direction_at(mitte) is None
+    assert strip.thumbs()[6].mapTo(strip, QPoint(100, 0)).x() <= WIDTH
+
+
+def test_tauschen_vorne_springt_nicht_zum_freien_platz(qtbot, bilddatei):
+    strip = make(qtbot)
+    fill(strip, bilddatei, *range(9))
+    strip.scroll_to(0, animated=False)
+    fill(strip, bilddatei, 1)                     # schon zu sehen: nichts bewegt sich
+    assert strip.offset == 0
+
+    strip.scroll_to(strip.max_offset(), animated=False)
+    fill(strip, bilddatei, 1)                     # weit weg: genau dorthin
+    assert 0 <= strip.thumbs()[1].mapTo(strip, QPoint(0, 0)).x() <= WIDTH - 100
 
 
 def drehen(strip: ReferenceStrip, rastungen: int):
@@ -247,30 +260,43 @@ def test_schnelle_klicks_waehrend_der_animation_zaehlen_alle(qtbot):
     qtbot.waitUntil(lambda: strip.offset == 4 * 108, timeout=2000)
 
 
-def test_ohne_maus_ist_alles_unverdeckt_mit_maus_nur_ihr_rand_dunkel(qtbot, bilddatei):
+def test_dreieck_blass_in_ruhe_hell_im_licht_und_karten_bleiben_sichtbar(qtbot, bilddatei):
     strip = make(qtbot)
     fill(strip, bilddatei, *range(THUMBS))
     strip.scroll_to(2 * 108, animated=False)
     zones = strip._zones
     zones.clear_pointer()
-    qtbot.waitUntil(lambda: zones.shade(LEFT) == zones.shade(RIGHT) == 0.0)
-    window = strip.palette().color(QPalette.ColorRole.Window)
+    qtbot.waitUntil(lambda: zones.light() == 0.0)
 
     zones.hide()
-    ohne_rand = strip.grab().toImage()
+    ohne = strip.grab().toImage()
     zones.show()
-    assert strip.grab().toImage() == ohne_rand    # in Ruhe verdeckt der Rand nichts
+    ruhe = strip.grab().toImage()
+    for x in (482, 157):                                  # Grundseiten rechts und links
+        assert ruhe.pixel(x, 50) != ohne.pixel(x, 50)     # auch ohne Maus zu sehen
+    # Neben dem Rahmen ist jede Karte unverändert, im Dreieck wie daneben.
+    for punkt in ((560, 50), (600, 10), (600, 90), (40, 50), (40, 10)):
+        assert ruhe.pixel(*punkt) == ohne.pixel(*punkt)
 
-    zones.set_pointer(QPointF(strip.mapToGlobal(QPoint(WIDTH - 40, 50))))
-    qtbot.waitUntil(lambda: zones.shade(RIGHT) == 1.0)
-    assert zones.shade(LEFT) == 0.0
-    bild = strip.grab().toImage()
-    assert QColor(bild.pixel(WIDTH - 40, 5)) == window              # neben dem Dreieck
-    assert bild.pixel(WIDTH - 60, 50) == ohne_rand.pixel(WIDTH - 60, 50)   # im Dreieck
-    assert bild.pixel(40, 5) == ohne_rand.pixel(40, 5)              # anderer Rand
+    zones.set_pointer(QPointF(strip.mapToGlobal(QPoint(490, 50))))
+    qtbot.waitUntil(lambda: zones.light() == 1.0)
+    licht = strip.grab().toImage()
+    assert QColor(licht.pixel(482, 50)).lightness() > QColor(ruhe.pixel(482, 50)).lightness()
+    assert licht.pixel(157, 50) == ruhe.pixel(157, 50)    # so weit reicht das Licht nicht
 
-    zones.set_pointer(QPointF(strip.mapToGlobal(QPoint(300, 50))))  # Mitte
-    qtbot.waitUntil(lambda: zones.shade(RIGHT) == 0.0)
+
+def test_im_randbereich_leuchten_die_karten_nicht(qtbot, bilddatei):
+    strip = make(qtbot)
+    fill(strip, bilddatei, *range(THUMBS))
+    strip.scroll_to(0, animated=False)
+    karte = strip.thumbs()[5]
+    karte.pointer_moved(QPointF(karte.mapToGlobal(QPoint(50, 50))))
+    karte.pointer_entered()
+    qtbot.waitUntil(lambda: karte.glow == 1.0)
+    punkt = QPointF(WIDTH - 40, 50)
+    QApplication.sendEvent(strip._zones, QEnterEvent(
+        punkt, punkt, QPointF(strip._zones.mapToGlobal(punkt.toPoint()))))
+    qtbot.waitUntil(lambda: all(t.glow == 0.0 and t.hover == 0.0 for t in strip.thumbs()))
 
 
 def test_zeichnen_ohne_fehler(qtbot, bilddatei, paint):
@@ -279,7 +305,7 @@ def test_zeichnen_ohne_fehler(qtbot, bilddatei, paint):
     fill(strip, bilddatei, 0, 1, 2, 3, 4)
     strip.scroll_to(300, animated=False)
     strip._zones.set_pointer(QPointF(strip.mapToGlobal(QPoint(600, 40))))
-    strip._zones._shade[RIGHT] = 0.5
+    strip._zones._light = 0.5
     paint(strip)
 
 

@@ -922,6 +922,15 @@ class ReferenceThumb(QWidget):
         for thumb in self._family():
             thumb._dim()
 
+    def release_pointer(self) -> None:
+        """Licht und Decke aus, auch wenn der Zeiger noch über der Karte steht.
+
+        Für ein Widget, das über der Karte liegt und die Maus übernimmt.
+        """
+        self._animate(self._hover_anim, self._hover, 0.0)
+        self.overlay.conceal()
+        self._dim()
+
     def enterEvent(self, event) -> None:
         super().enterEvent(event)
         self.pointer_entered()
