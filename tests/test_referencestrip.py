@@ -83,6 +83,29 @@ def test_belegte_ueber_der_hoechstzahl_bleiben_gesperrt_sichtbar(qtbot, bilddate
     assert shown(strip) == [0, 1, 2]
 
 
+@pytest.mark.parametrize("breite, spalten", [(640, 6), (600, 5), (360, 3), (150, 1)])
+def test_schmale_leiste_zeigt_weniger_statt_zu_ueberlappen(qtbot, breite, spalten):
+    strip = make(qtbot)
+    strip.set_available(10)
+    strip.resize(breite, strip.height())
+    x = [thumb.x() for thumb in strip.thumbs()[:10]]
+    assert all(rechts - links >= 100 for links, rechts in zip(x, x[1:]))
+    assert sum(links + 100 <= breite for links in x) == spalten
+    strip.scroll_to(strip.max_offset(), animated=False)
+    letzte = strip.thumbs()[9]
+    assert letzte.mapTo(strip, QPoint(0, 0)).x() + 100 <= breite      # auch die letzte ganz
+
+
+def test_schmale_leiste_laesst_die_mittlere_karte_anklickbar(qtbot):
+    strip = make(qtbot)
+    strip.resize(360, strip.height())                # drei Spalten
+    strip.scroll_to(4 * strip._pitch(), animated=False)
+    assert strip._zones.active_directions() == [LEFT, RIGHT]
+    karte = strip.thumbs()[5]
+    for x in (1, 50, 98):
+        assert strip._zones.direction_at(QPointF(karte.mapTo(strip, QPoint(x, 50)))) is None
+
+
 def test_andere_breite_behaelt_die_linke_miniatur(qtbot):
     strip = make(qtbot)
     strip.scroll_to(3 * 108, animated=False)

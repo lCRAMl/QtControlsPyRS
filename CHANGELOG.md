@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- `ReferenceStrip`: In einer schmalen Leiste überlappten die Miniaturen; jetzt
+  sind weniger auf einmal zu sehen.
+- `HaloPromptBox`: `set_expand_over(widget)` fährt das Feld über ein ganzes
+  Fenster aus statt nur nach unten. Ein- und ausgefahren hat die Schrift je
+  eine eigene Größe und wächst beim Ausfahren mit (`LARGE_FONT_PT`, 16); Alt
+  oder Strg + Mausrad ändert sie, Strg+0 stellt den Standard her, dazu
+  `set_font_size()`, `font_size()` und das Signal `font_size_changed`. Beim
+  Ausfahren bekommt das Textfeld den Fokus, damit Escape sofort wirkt.
+  Strg+F öffnet ausgefahren eine Suchleiste (`PromptSearch`) mit Trefferzahl;
+  Enter/F3 weiter, mit Umschalt zurück, Escape schließt sie.
+
 - Neu: `ReferenceStrip`, eine waagerecht scrollbare Leiste aus
   ReferenceThumbs. Hat so viele Plätze, wie `set_available()` erlaubt, und zeigt
   davon `visible_count` auf der vollen Breite. Scrollen per Ziehen (rastet auf

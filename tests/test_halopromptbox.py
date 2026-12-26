@@ -1,6 +1,9 @@
+import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
-from PyQt6.QtGui import QEnterEvent, QKeyEvent
-from PyQt6.QtWidgets import QPushButton, QScrollBar, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtGui import QEnterEvent, QKeyEvent, QTextCursor, QWheelEvent
+from PyQt6.QtWidgets import (
+    QApplication, QPushButton, QScrollBar, QSizePolicy, QVBoxLayout, QWidget,
+)
 
 from qt_controls_pyrs import HaloPromptBox, HaloScrollBar
 
@@ -193,9 +196,11 @@ def test_escape_faehrt_ein(qtbot):
     assert not prompt.is_expanded()
 
 
-def test_rahmen_wird_hell_unter_der_maus_und_beim_tippen(qtbot, paint):
+def test_rahmen_wird_hell_unter_der_maus_und_beim_tippen(qtbot, paint, monkeypatch):
     host = make(qtbot)
     prompt = host.prompt
+    # Andere Tests bewegen den echten Zeiger; er kann noch über dem Feld stehen.
+    monkeypatch.setattr(prompt, "underMouse", lambda: False)
     assert prompt.bright == 0.0
 
     prompt.text.setFocus()
@@ -284,3 +289,225 @@ def test_keine_maptowarnung_beim_aufbau_vor_dem_layout(qtbot):
 
     assert not [m for m in messages if "mapTo" in m]
     assert prompt.geometry().topLeft() == slot.mapTo(window, QPoint(0, 0))
+
+
+# ----------------------------------------------------------------------
+# Über das ganze Fenster, Schriftgröße
+# ----------------------------------------------------------------------
+
+def fertig(qtbot, prompt, ausgefahren: bool) -> None:
+    ziel = 1.0 if ausgefahren else 0.0
+    qtbot.waitUntil(
+        lambda: prompt.openness == ziel
+        and prompt._grow_anim.state() != prompt._grow_anim.State.Running
+        and prompt._open_anim.state() != prompt._open_anim.State.Running, timeout=3000
+    )
+
+
+def drehen(prompt, rastungen: float, taste, waagerecht: bool = False) -> None:
+    delta = round(120 * rastungen)
+    winkel = QPoint(delta, 0) if waagerecht else QPoint(0, delta)
+    flaeche = prompt.text.viewport()
+    event = QWheelEvent(QPointF(20, 20), QPointF(flaeche.mapToGlobal(QPoint(20, 20))), QPoint(0, 0),
+                        winkel, Qt.MouseButton.NoButton, taste, Qt.ScrollPhase.NoScrollPhase, False)
+    QApplication.sendEvent(flaeche, event)
+
+
+def test_deckt_das_ganze_fenster_zu_und_escape_faehrt_ein(qtbot, paint):
+    host = make(qtbot)
+    prompt = host.prompt
+    prompt.set_expand_over(host)
+    prompt.setPlainText("klein")
+    prompt.expand()
+    fertig(qtbot, prompt, True)
+    assert prompt.geometry() == host.rect()
+    assert prompt._frame_rect() == host.rect().adjusted(12, 12, -12, -12)
+    paint(prompt)
+
+    host.resize(560, 440)                       # folgt dem Fenster
+    assert prompt.geometry() == host.rect()
+
+    prompt.text.insertPlainText("groß ")
+    qtbot.keyClick(prompt.text, Qt.Key.Key_Escape)
+    fertig(qtbot, prompt, False)
+    assert prompt.geometry() == slot_rect(host)
+    assert prompt.toPlainText() == "groß klein"     # Änderungen sind einfach da
+    assert prompt._frame_rect().x() == prompt.ROOM
+
+
+def test_schrift_waechst_mit_und_geht_zurueck(qtbot):
+    host = make(qtbot)
+    prompt = host.prompt
+    klein = prompt._points(False)
+    prompt.expand()
+    fertig(qtbot, prompt, True)
+    assert prompt.text.font().pointSizeF() == prompt.LARGE_FONT_PT
+    prompt.collapse()
+    fertig(qtbot, prompt, False)
+    assert abs(prompt.text.font().pointSizeF() - klein) < 0.02
+
+
+@pytest.mark.parametrize("taste, waagerecht", [
+    (Qt.KeyboardModifier.AltModifier, True),        # so meldet Qt Alt + Mausrad
+    (Qt.KeyboardModifier.AltModifier, False),
+    (Qt.KeyboardModifier.ControlModifier, False),
+])
+def test_mausrad_aendert_nur_die_groesse_des_zustands(qtbot, taste, waagerecht):
+    host = make(qtbot)
+    prompt = host.prompt
+    prompt.set_font_size(10, expanded=False)
+    prompt.expand()
+    fertig(qtbot, prompt, True)
+    with qtbot.waitSignal(prompt.font_size_changed) as signal:
+        drehen(prompt, 2, taste, waagerecht)
+    assert signal.args == [True, 18]
+    assert prompt.text.font().pointSizeF() == 18
+    assert prompt.font_size(expanded=False) == 10
+
+
+def test_strg_null_grenzen_und_teilrastungen(qtbot):
+    strg = Qt.KeyboardModifier.ControlModifier
+    host = make(qtbot)
+    prompt = host.prompt
+    prompt.set_font_size(10)
+    drehen(prompt, 0.5, strg)
+    assert prompt.font_size() == 10
+    drehen(prompt, 0.5, strg)
+    assert prompt.font_size() == 11
+    drehen(prompt, 100, strg)
+    assert prompt.font_size() == prompt.MAX_FONT_PT
+    drehen(prompt, -100, strg)
+    assert prompt.font_size() == prompt.MIN_FONT_PT
+    qtbot.keyClick(prompt.text, Qt.Key.Key_0, strg)
+    assert prompt.font_size() == 0
+
+
+def test_mausrad_ohne_taste_scrollt_weiter(qtbot):
+    host = make(qtbot)
+    prompt = host.prompt
+    prompt.setPlainText("\n".join(str(i) for i in range(100)))
+    drehen(prompt, -1, Qt.KeyboardModifier.NoModifier)
+    assert prompt.text.verticalScrollBar().value() > 0
+    assert prompt.font_size() == 0
+
+
+def test_textstelle_bleibt_beim_umschalten_oben(qtbot):
+    host = make(qtbot)
+    prompt = host.prompt
+    prompt.set_expand_over(host)
+    prompt.setPlainText("\n".join(f"{i} " + "Wort " * 40 for i in range(80)))
+    prompt.text.verticalScrollBar().setValue(prompt.text.document().findBlockByNumber(40).firstLineNumber())
+    assert prompt.text.firstVisibleBlock().blockNumber() == 40
+    prompt.expand()
+    fertig(qtbot, prompt, True)
+    assert prompt.text.firstVisibleBlock().blockNumber() == 40
+    prompt.collapse()
+    fertig(qtbot, prompt, False)
+    assert prompt.text.firstVisibleBlock().blockNumber() == 40
+
+
+def test_schreibmarke_bleibt_nach_dem_einfahren_sichtbar(qtbot):
+    host = make(qtbot)
+    prompt = host.prompt
+    prompt.set_expand_over(host)
+    prompt.setPlainText("\n".join(str(i) for i in range(12)))
+    prompt.expand()
+    fertig(qtbot, prompt, True)
+    prompt.text.moveCursor(QTextCursor.MoveOperation.End)
+    prompt.collapse()
+    fertig(qtbot, prompt, False)
+    assert prompt.text.viewport().rect().contains(prompt.text.cursorRect().center())
+
+
+# ----------------------------------------------------------------------
+# Suche
+# ----------------------------------------------------------------------
+
+STRG = Qt.KeyboardModifier.ControlModifier
+UMSCHALT = Qt.KeyboardModifier.ShiftModifier
+
+
+def ausgefahren_mit(qtbot, inhalt: str) -> Host:
+    host = make(qtbot)
+    host.prompt.set_expand_over(host)
+    host.prompt.setPlainText(inhalt)
+    host.prompt.expand()
+    fertig(qtbot, host.prompt, True)
+    return host
+
+
+def test_suche_findet_zaehlt_und_laeuft_im_kreis(qtbot, paint):
+    host = ausgefahren_mit(qtbot, "Krone und krone\nohne\nKRONE")
+    prompt, suche = host.prompt, host.prompt.search
+    qtbot.keyClick(prompt.text, Qt.Key.Key_F, STRG)
+    assert suche.is_open()
+    assert suche.geometry().bottom() < prompt.text.geometry().top()
+    qtbot.keyClicks(suche.field, "krone")
+    paint(prompt)
+
+    def stelle():
+        return prompt.text.textCursor().selectionStart(), suche.count_label.text()
+
+    assert len(prompt.text.extraSelections()) == 3
+    assert stelle() == (0, "1 / 3")
+    qtbot.keyClick(suche.field, Qt.Key.Key_Return)
+    assert stelle() == (10, "2 / 3")
+    qtbot.keyClick(suche.field, Qt.Key.Key_F3)
+    assert stelle() == (21, "3 / 3")
+    qtbot.keyClick(suche.field, Qt.Key.Key_Return)
+    assert stelle() == (0, "1 / 3")
+    qtbot.keyClick(suche.field, Qt.Key.Key_Return, UMSCHALT)
+    assert stelle() == (21, "3 / 3")
+    assert prompt.toPlainText() == "Krone und krone\nohne\nKRONE"
+
+
+def test_escape_schliesst_erst_die_suche_dann_das_feld(qtbot):
+    host = ausgefahren_mit(qtbot, "eins zwei")
+    prompt, suche = host.prompt, host.prompt.search
+    qtbot.keyClick(prompt.text, Qt.Key.Key_F, STRG)
+    qtbot.keyClicks(suche.field, "zwei")
+    qtbot.keyClick(suche.field, Qt.Key.Key_Escape)
+    assert not suche.is_open() and prompt.is_expanded()
+    assert prompt.text.extraSelections() == []
+    assert prompt.text.textCursor().selectedText() == "zwei"
+    qtbot.keyClick(prompt.text, Qt.Key.Key_Escape)
+    assert not prompt.is_expanded()
+
+
+def test_suche_nur_ausgefahren_und_schliesst_beim_einfahren(qtbot):
+    host = make(qtbot)
+    prompt = host.prompt
+    qtbot.keyClick(prompt.text, Qt.Key.Key_F, STRG)
+    assert not prompt.search.is_open()
+    prompt.expand()
+    prompt.open_search()
+    prompt.collapse()
+    assert not prompt.search.is_open()
+
+
+def test_suche_uebernimmt_markierung_und_folgt_dem_text(qtbot):
+    host = ausgefahren_mit(qtbot, "rot blau rot")
+    prompt, suche = host.prompt, host.prompt.search
+    cursor = prompt.text.textCursor()
+    cursor.setPosition(9)
+    cursor.setPosition(12, QTextCursor.MoveMode.KeepAnchor)
+    prompt.text.setTextCursor(cursor)
+    prompt.open_search()
+    assert suche.field.text() == "rot"
+    assert suche.count_label.text() == "2 / 2"
+
+    prompt.setPlainText("nur noch ein rot")
+    assert len(prompt.text.extraSelections()) == 1
+    suche.field.setText("grün")
+    assert suche.count_label.text() == "0 / 0"
+    assert suche.field.alert_color() is not None
+    suche.field.setText("")
+    assert suche.field.alert_color() is None and suche.count_label.text() == ""
+
+
+def test_suche_scrollt_zum_treffer(qtbot):
+    host = ausgefahren_mit(qtbot, "\n".join(f"Zeile {i}" for i in range(200)))
+    prompt = host.prompt
+    prompt.open_search()
+    prompt.search.field.setText("Zeile 150")
+    assert prompt.text.viewport().rect().contains(prompt.text.cursorRect().center())

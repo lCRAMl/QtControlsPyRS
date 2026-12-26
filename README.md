@@ -673,8 +673,8 @@ Ein mehrzeiliges Eingabefeld im Stil der Halo-Widgets: ein feiner Rahmen, innen
 der Fensterhintergrund, und unter der Maus wie beim Tippen wird der Rahmen weiß
 und glimmt innen auf. Oben und unten im Feld liegt je eine dünne Leiste mit
 einem Pfeil in der Mitte; die ganze Leiste ist die Klickfläche und wird unter
-der Maus hell. Ein Klick fährt das Feld nach unten aus und legt es über das,
-was darunter liegt — dabei drehen sich beide Pfeile um: eingefahren zeigen sie
+der Maus hell. Ein Klick fährt das Feld aus und legt es über das, was darunter
+liegt, nach unten oder über das ganze Fenster — dabei drehen sich beide Pfeile um: eingefahren zeigen sie
 nach außen, ausgefahren nach innen. Ein zweiter Klick oder Escape fährt es
 wieder ein, in 300 ms (`GROW_MS`). `BOTTOM_BAR = False` lässt die untere Leiste
 weg.
@@ -695,9 +695,19 @@ darunter zu verschieben. Dafür muss das Fenster zwei Dinge tun:
 ```
 
 und mit `set_expand_stop(widget)` sagen, wo unten Schluss ist: ausgefahren
-reicht das Feld bis an die Oberkante dieses Widgets. Im APIImageGenerator ist
-das der Generate-Knopf — die Einstellungen sind dann zugedeckt, der Knopf
+reicht das Feld bis an die Oberkante dieses Widgets. Das
+kann ein Knopf sein — die Einstellungen darüber sind dann zugedeckt, der Knopf
 bleibt bedienbar. Ohne Angabe geht es bis an die Unterkante des Elternfensters.
+
+Soll es stattdessen das ganze Fenster zudecken:
+
+```python
+prompt.set_expand_over(fenster)          # statt set_expand_stop()
+```
+
+Der Rahmen hält dann ringsum `EXPANDED_ROOM` Abstand zum Fensterrand. Andere
+schwebende Widgets, die sich selbst nach vorne holen (wie die `StatusBar`),
+blendet das Programm solange am besten über `expanded_changed` aus.
 
 Solange das Feld ausgefahren ist, deckt es zu, was darunter liegt: dort lässt
 sich nichts mehr anklicken, und was sich dort ändert, sieht man erst nach dem
@@ -710,7 +720,31 @@ und `expanded_changed` meldet jede Änderung.
 Der Text liegt in einem ganz normalen `QPlainTextEdit` unter `prompt.text`;
 Zeilenumbruch, Auswahl, Kontextmenü und Tastenkürzel sind also die gewohnten.
 Direkt am Widget liegen `toPlainText()`, `setPlainText()`,
-`setPlaceholderText()`, `clear()` und das Signal `textChanged`.
+`setPlaceholderText()`, `clear()` und das Signal `textChanged`. Ein- und
+ausgefahren ist es dasselbe Textfeld; Text, Schreibmarke und Rückgängig-Schritte
+bleiben erhalten.
+
+### Suchen
+
+Ausgefahren öffnet **Strg+F** eine Suchleiste über dem Text (`open_search()`);
+markierter Text wird gleich zum Suchbegriff. Alle Treffer sind hinterlegt, der
+aktuelle ist markiert, daneben steht etwa „3 / 12“. **Enter** oder **F3** geht
+weiter, mit **Umschalt** zurück, am Ende geht es vorne weiter. Groß- und
+Kleinschreibung zählt nicht; ohne Treffer wird der Rahmen des Suchfelds rot.
+**Escape** schließt erst die Suche, das nächste Escape fährt das Feld ein.
+
+### Schriftgröße
+
+Ein- und ausgefahren hat die Schrift je eine eigene Größe, beim Ausfahren wächst
+sie mit. **Alt oder Strg + Mausrad** ändert die des gerade gezeigten Zustands um
+1 pt je Rastung (`MIN_FONT_PT` bis `MAX_FONT_PT`), **Strg+0** stellt den Standard
+wieder her: eingefahren die Schrift des Widgets, ausgefahren `LARGE_FONT_PT` (16).
+
+```python
+prompt.set_font_size(11, expanded=False)      # 0 = Standard
+prompt.set_font_size(18, expanded=True)
+prompt.font_size_changed.connect(speichern)   # (expanded, size), nur bei Bedienung
+```
 
 ### Einstellen
 
@@ -721,7 +755,8 @@ class PromptBox(HaloPromptBox):
     RADIUS  = 0        # Ecken des Rahmens
 ```
 
-Außerdem `BOTTOM_BAR`, `ROOM_Y`, `PAD` (Abstand des Inhalts zum Rahmen), `GAP`
+Außerdem `BOTTOM_BAR`, `EXPANDED_ROOM`, `LARGE_FONT_PT`, `MIN_FONT_PT`,
+`MAX_FONT_PT`, `ROOM_Y`, `PAD` (Abstand des Inhalts zum Rahmen), `GAP`
 (Abstand zwischen Leiste und Text), `OUTLINE_ALPHA`, `INNER_GLOW` und
 `HOVER_MS`. Die Leisten selbst sind eigene Knöpfe (`ExpandBar`) mit `HEIGHT`,
 `ARROW`, `GAP`, `WIDTH`, `TURN_MS`, `HOVER_MS` und den beiden Deckkraft-Werten.
@@ -1474,7 +1509,8 @@ strip.set_available(10)                      # z.B. Höchstzahl des Modells
 
 Die Leiste ordnet die Miniaturen nur an und scrollt; erzeugt und verbunden
 werden sie vom Programm. Die sichtbaren Plätze füllen die Breite: die erste
-Miniatur bündig links, die letzte bündig rechts, dazwischen gleiche Lücken.
+Miniatur bündig links, die letzte bündig rechts, dazwischen gleiche Lücken. Ist
+die Leiste dafür zu schmal, sind weniger zu sehen; sie überlappen nie (`MIN_GAP`).
 
 **Plätze:** Es gibt so viele, wie `set_available()` erlaubt (ohne Angabe alle).
 Sind es mehr als `VISIBLE_COUNT`, ist die Leiste scrollbar. Leere Plätze über der

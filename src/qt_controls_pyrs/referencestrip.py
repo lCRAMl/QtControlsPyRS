@@ -3,7 +3,8 @@
 # Eine waagerecht scrollbare Leiste aus ReferenceThumbs.
 #
 # Zu sehen sind bis zu VISIBLE_COUNT Plätze nebeneinander; so viele füllen die
-# volle Breite — die erste Miniatur bündig links, die letzte bündig rechts.
+# volle Breite — die erste Miniatur bündig links, die letzte bündig rechts. Ist
+# die Leiste dafür zu schmal, sind es weniger; überlappen dürfen sie nie.
 # Insgesamt gibt es so viele Plätze, wie set_available() erlaubt. Sind das mehr
 # als VISIBLE_COUNT, ist die Leiste scrollbar. Plätze über der Höchstzahl
 # verschwinden, solange kein Bild darin liegt; belegte bleiben gesperrt stehen
@@ -50,6 +51,7 @@ class ReferenceStrip(QWidget):
     """
 
     VISIBLE_COUNT = 6       # so viele Plätze sind zu sehen
+    MIN_GAP = 4             # so viel Lücke bleibt mindestens zwischen zwei Miniaturen
     CLICK_STEP = 2          # so viele Miniaturen scrollt ein Klick auf den Rand
     ARROW_ZONE = 1.5        # Breite des Randbereichs in Miniaturen, vom äußeren Rand
                             # gemessen: 1.5 = bis zur Mitte der vorletzten
@@ -129,11 +131,11 @@ class ReferenceStrip(QWidget):
 
     def is_expanded(self) -> bool:
         """True, wenn es mehr Plätze gibt, als auf einmal zu sehen sind."""
-        return self.shown_count() > self._visible_count
+        return self.shown_count() > self._columns()
 
     def max_offset(self) -> float:
         """So weit lässt sich höchstens nach links scrollen; 0 = nicht scrollbar."""
-        return max(0, self.shown_count() - self._visible_count) * self._pitch()
+        return max(0, self.shown_count() - self._columns()) * self._pitch()
 
     def can_scroll(self, direction: int) -> bool:
         if direction == LEFT:
@@ -187,9 +189,9 @@ class ReferenceStrip(QWidget):
         if index not in self._order or self._pitch() <= 0:
             return
         position = self._order.index(index)
-        margin = min(math.ceil(self.ARROW_ZONE), (self._visible_count - 1) // 2)
+        margin = min(math.ceil(self.ARROW_ZONE), (self._columns() - 1) // 2)
         first = round(self._scroll_target() / self._pitch())
-        lowest = position - (self._visible_count - 1 - margin)
+        lowest = position - (self._columns() - 1 - margin)
         highest = position - margin
         self.scroll_to(max(lowest, min(first, highest)) * self._pitch())
 
@@ -209,12 +211,21 @@ class ReferenceStrip(QWidget):
     def _thumb_width(self) -> int:
         return self._thumbs[0].width() if self._thumbs else 0
 
+    def _columns(self) -> int:
+        """So viele Miniaturen passen ganz nebeneinander, höchstens visible_count."""
+        width = self._thumb_width()
+        if width <= 0:
+            return self._visible_count
+        fitting = (self.width() + self.MIN_GAP) // (width + self.MIN_GAP)
+        return max(1, min(self._visible_count, fitting))
+
     def _pitch(self) -> float:
         """Abstand von einer Miniatur zur nächsten: die sichtbaren füllen die Breite."""
         width = self._thumb_width()
-        if self._visible_count <= 1:
-            return float(width)
-        return (self.width() - width) / (self._visible_count - 1)
+        columns = self._columns()
+        if columns <= 1:
+            return float(max(width, self.width()))      # eine je Leistenbreite
+        return (self.width() - width) / (columns - 1)
 
     def _update_layout(self) -> None:
         usable = len(self._thumbs) if self._available is None else self._available
@@ -387,7 +398,9 @@ class _ArrowZones(QWidget):
         strip = self._strip
         pitch = strip._pitch()
         gap = pitch - strip._thumb_width()
-        width = strip.ARROW_ZONE * pitch - gap / 2
+        # Bei wenigen Spalten schmaler: zwischen den Rändern bleibt eine Karte frei.
+        cards = min(strip.ARROW_ZONE, (strip._columns() - 1) / 2)
+        width = cards * pitch - gap / 2
         return max(0.0, min(width, self.width() / 2))
 
     def zone_rect(self, direction: int) -> QRectF:
